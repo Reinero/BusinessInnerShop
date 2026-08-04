@@ -53,6 +53,19 @@ export interface SubmitOrderRequest {
   items: CartItemInput[];
 }
 
+export interface ShippingInfoRequest {
+  recipientName: string;
+  mobile: string;
+  province: string;
+  city: string;
+  district: string;
+  addressDetail: string;
+}
+
+export interface ShippingInfoView extends ShippingInfoRequest {
+  completedAt: string;
+}
+
 export interface OrderItemView {
   id: string;
   productId: string;
@@ -76,6 +89,7 @@ export interface OrderView {
   payableAmountCents: number;
   createdAt: string;
   updatedAt: string;
+  shippingInfo: ShippingInfoView | null;
   items: OrderItemView[];
 }
 

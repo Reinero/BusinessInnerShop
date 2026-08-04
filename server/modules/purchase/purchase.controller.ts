@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { CanRole, NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 
 import type {
   CatalogResponse,
@@ -8,6 +8,8 @@ import type {
   OrderActionRequest,
   OrderActionResponse,
   OrderListResponse,
+  OrderView,
+  ShippingInfoRequest,
   SubmitOrderRequest,
   SubmitOrderResponse,
 } from '@shared/api.interface';
@@ -41,6 +43,25 @@ export class PurchaseController {
   }
 
   @NeedLogin()
+  @Get('orders/:id')
+  async getMyOrder(
+    @Param('id') orderId: string,
+    @Req() req: Request,
+  ): Promise<OrderView> {
+    return this.purchaseService.getMyOrder(orderId, req.userContext.userId);
+  }
+
+  @NeedLogin()
+  @Put('orders/:id/shipping')
+  async updateShippingInfo(
+    @Param('id') orderId: string,
+    @Req() req: Request,
+    @Body() body: ShippingInfoRequest,
+  ): Promise<OrderActionResponse> {
+    return this.purchaseService.updateShippingInfo(orderId, req.userContext.userId, body);
+  }
+
+  @NeedLogin()
   @Post('orders/:id/cancel')
   async cancelMyOrder(
     @Param('id') orderId: string,
@@ -66,6 +87,20 @@ export class PurchaseController {
   @Get('operations/inventory')
   async getInventoryOverview(): Promise<InventoryOverviewResponse> {
     return this.purchaseService.getInventoryOverview();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Get('operations/orders/export')
+  async exportOperationsOrders(@Res() response: Response): Promise<void> {
+    const workbook: Buffer = await this.purchaseService.exportOperationsOrders();
+    const filename = `employee-orders-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    response.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    response.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    response.send(workbook);
   }
 
   @NeedLogin()
