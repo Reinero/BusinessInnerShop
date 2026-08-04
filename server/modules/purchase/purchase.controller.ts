@@ -23,14 +23,12 @@ export class PurchaseController {
   constructor(private readonly purchaseService: PurchaseService) {}
 
   @NeedLogin()
-  @CanRole(['purchase_employee', 'purchase_ops_admin'])
   @Get('catalog')
   async getCatalog(): Promise<CatalogResponse> {
     return this.purchaseService.getCatalog();
   }
 
   @NeedLogin()
-  @CanRole(['purchase_employee', 'purchase_ops_admin'])
   @Post('orders')
   async submitOrder(
     @Req() req: Request,
@@ -42,14 +40,12 @@ export class PurchaseController {
   }
 
   @NeedLogin()
-  @CanRole(['purchase_employee', 'purchase_ops_admin'])
   @Get('orders/mine')
   async listMyOrders(@Req() req: Request): Promise<OrderListResponse> {
     return this.purchaseService.listMyOrders(req.userContext.userId);
   }
 
   @NeedLogin()
-  @CanRole(['purchase_employee', 'purchase_ops_admin'])
   @Get('orders/:id')
   async getMyOrder(
     @Param('id') orderId: string,
@@ -59,7 +55,6 @@ export class PurchaseController {
   }
 
   @NeedLogin()
-  @CanRole(['purchase_employee', 'purchase_ops_admin'])
   @Put('orders/:id/shipping')
   async updateShippingInfo(
     @Param('id') orderId: string,
@@ -70,7 +65,6 @@ export class PurchaseController {
   }
 
   @NeedLogin()
-  @CanRole(['purchase_employee', 'purchase_ops_admin'])
   @Post('orders/:id/cancel')
   async cancelMyOrder(
     @Param('id') orderId: string,

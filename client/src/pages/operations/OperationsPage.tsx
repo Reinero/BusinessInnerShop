@@ -77,8 +77,6 @@ const OperationsPage = () => {
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
   const [admins, setAdmins] = useState<OperationsAdminView[]>([]);
-  const [employees, setEmployees] = useState<OperationsAdminView[]>([]);
-  const [selectedEmployee, setSelectedEmployee] = useState<User | null>(null);
   const [adminBroadScope, setAdminBroadScope] = useState<boolean>(false);
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
   const [updatingAdminId, setUpdatingAdminId] = useState<string>('');
@@ -94,41 +92,11 @@ const OperationsPage = () => {
       setOrders(ordersResponse.orders);
       setInventory(inventoryResponse);
       setAdmins(identitiesResponse.admins);
-      setEmployees(identitiesResponse.employees);
       setAdminBroadScope(identitiesResponse.adminBroadScope);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '运营数据加载失败');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const addEmployee = async (): Promise<void> => {
-    const userId = selectedEmployee?.user_id;
-    if (!userId) return;
-    try {
-      setUpdatingAdminId(userId);
-      const response = await purchase.addPurchaseEmployee(userId);
-      setEmployees(response.employees);
-      setSelectedEmployee(null);
-      toast.success('已分配内购员工身份');
-    } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '添加内购员工失败');
-    } finally {
-      setUpdatingAdminId('');
-    }
-  };
-
-  const removeEmployee = async (userId: string): Promise<void> => {
-    try {
-      setUpdatingAdminId(userId);
-      const response = await purchase.removePurchaseEmployee(userId);
-      setEmployees(response.employees);
-      toast.success('内购员工身份已移除');
-    } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : '移除内购员工失败');
-    } finally {
-      setUpdatingAdminId('');
     }
   };
 
@@ -292,25 +260,6 @@ const OperationsPage = () => {
               <Button type="button" variant={adminBroadScope ? 'destructive' : 'outline'} disabled={Boolean(updatingAdminId)} onClick={() => void hardenAdminScope()}>
                 {adminBroadScope ? '立即收紧权限' : '重置为指定管理员'}
               </Button>
-            </div>
-            <div className="rounded-2xl border p-4">
-              <h3 className="font-semibold">内购员工</h3>
-              <p className="mt-1 text-sm text-muted-foreground">只有被添加到此名单的员工才能进入商城、下单和查看本人订单。</p>
-              <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-end">
-                <div className="min-w-0 flex-1">
-                  <UserSelect value={selectedEmployee} valueType="object" multiple={false} accountType="apaas" placeholder="搜索并添加内购员工" onChange={(value) => setSelectedEmployee(value as User | null)} />
-                </div>
-                <Button type="button" disabled={!selectedEmployee?.user_id || Boolean(updatingAdminId)} onClick={() => void addEmployee()}><UserPlus />添加内购员工</Button>
-              </div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {employees.map((employee) => (
-                  <Badge key={employee.userId} variant="secondary" className="gap-2 px-3 py-2">
-                    {employee.name}
-                    <button type="button" aria-label={`移除内购员工 ${employee.name}`} onClick={() => void removeEmployee(employee.userId)}><UserMinus className="size-3.5" /></button>
-                  </Badge>
-                ))}
-                {employees.length === 0 && <p className="text-sm text-muted-foreground">尚未添加内购员工。</p>}
-              </div>
             </div>
             <div className="flex flex-col gap-3 md:flex-row md:items-end">
               <div className="min-w-0 flex-1">
