@@ -1,0 +1,103 @@
+import { isAxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios';
+import { logger } from '@lark-apaas/client-toolkit/logger';
+import { axiosForBackend } from '@lark-apaas/client-toolkit/utils/getAxiosForBackend';
+
+import type {
+  ApiErrorPayload,
+  CatalogResponse,
+  InventoryOverviewResponse,
+  OrderAction,
+  OrderActionResponse,
+  OrderListResponse,
+  SubmitOrderRequest,
+  SubmitOrderResponse,
+} from '@shared/api.interface';
+
+class PurchaseApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'PurchaseApiError';
+    this.status = status;
+  }
+}
+
+const request = async <ResponseBody>(
+  config: AxiosRequestConfig,
+): Promise<ResponseBody> => {
+  try {
+    const response: AxiosResponse<ResponseBody> = await axiosForBackend<ResponseBody>(config);
+    if (response.status === 403) {
+      throw new PurchaseApiError('无操作权限，请联系管理员分配角色', 403);
+    }
+    if (response.status >= 400) {
+      throw new PurchaseApiError('请求未成功，请稍后重试', response.status);
+    }
+    return response.data;
+  } catch (error: unknown) {
+    if (error instanceof PurchaseApiError) throw error;
+    if (isAxiosError<ApiErrorPayload>(error)) {
+      const status: number = error.response?.status ?? 0;
+      const message: string = error.response?.data?.error?.message
+        ?? error.message
+        ?? '网络请求失败';
+      if (status === 403) {
+        throw new PurchaseApiError('无操作权限，请联系管理员分配角色', status);
+      }
+      throw new PurchaseApiError(message, status);
+    }
+    logger.error('内购接口请求失败', error);
+    throw new PurchaseApiError('网络请求失败，请稍后重试', 0);
+  }
+};
+
+export const getCatalog = async (): Promise<CatalogResponse> => request<CatalogResponse>({
+  url: '/api/purchase/catalog',
+  method: 'GET',
+});
+
+export const submitOrder = async (
+  payload: SubmitOrderRequest,
+): Promise<SubmitOrderResponse> => request<SubmitOrderResponse>({
+  url: '/api/purchase/orders',
+  method: 'POST',
+  data: payload,
+});
+
+export const listMyOrders = async (): Promise<OrderListResponse> => request<OrderListResponse>({
+  url: '/api/purchase/orders/mine',
+  method: 'GET',
+});
+
+export const cancelMyOrder = async (
+  orderId: string,
+  idempotencyKey: string,
+): Promise<OrderActionResponse> => request<OrderActionResponse>({
+  url: `/api/purchase/orders/${orderId}/cancel`,
+  method: 'POST',
+  data: { action: 'CANCEL', idempotencyKey },
+});
+
+export const listOperationsOrders = async (): Promise<OrderListResponse> =>
+  request<OrderListResponse>({
+    url: '/api/purchase/operations/orders',
+    method: 'GET',
+  });
+
+export const getInventoryOverview = async (): Promise<InventoryOverviewResponse> =>
+  request<InventoryOverviewResponse>({
+    url: '/api/purchase/operations/inventory',
+    method: 'GET',
+  });
+
+export const performOperationsAction = async (
+  orderId: string,
+  action: OrderAction,
+  idempotencyKey: string,
+): Promise<OrderActionResponse> => request<OrderActionResponse>({
+  url: `/api/purchase/operations/orders/${orderId}/actions`,
+  method: 'POST',
+  data: { action, idempotencyKey },
+});
+

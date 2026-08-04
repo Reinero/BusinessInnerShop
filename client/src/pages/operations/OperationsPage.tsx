@@ -1,0 +1,228 @@
+import { useEffect, useMemo, useState } from 'react';
+import dayjs from 'dayjs';
+import {
+  Boxes,
+  CheckCircle2,
+  ClipboardCheck,
+  PackageCheck,
+  RefreshCw,
+  RotateCcw,
+  Truck,
+  Warehouse,
+} from 'lucide-react';
+import { toast } from 'sonner';
+
+import type {
+  InventoryOverviewItem,
+  InventoryOverviewResponse,
+  OrderAction,
+  OrderStatus,
+  OrderView,
+} from '@shared/api.interface';
+import { purchase } from '@client/src/api';
+import { Badge } from '@client/src/components/ui/badge';
+import { Button } from '@client/src/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
+import { Skeleton } from '@client/src/components/ui/skeleton';
+
+const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
+
+const statusText = (status: OrderStatus): string => {
+  if (status === 'SUBMITTED') return '待确认';
+  if (status === 'CONFIRMED') return '待配货';
+  if (status === 'FULFILLING') return '配货中';
+  if (status === 'COMPLETED') return '已完成';
+  return '已取消';
+};
+
+interface NextAction {
+  action: OrderAction;
+  label: string;
+}
+
+const nextAction = (status: OrderStatus): NextAction | null => {
+  if (status === 'SUBMITTED') return { action: 'CONFIRM', label: '确认订单' };
+  if (status === 'CONFIRMED') return { action: 'START_FULFILLMENT', label: '开始配货' };
+  if (status === 'FULFILLING') return { action: 'COMPLETE', label: '完成履约' };
+  return null;
+};
+
+const OperationsPage = () => {
+  const [orders, setOrders] = useState<OrderView[]>([]);
+  const [inventory, setInventory] = useState<InventoryOverviewResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [processingOrderId, setProcessingOrderId] = useState<string>('');
+
+  const loadData = async (): Promise<void> => {
+    try {
+      setLoading(true);
+      const [ordersResponse, inventoryResponse] = await Promise.all([
+        purchase.listOperationsOrders(),
+        purchase.getInventoryOverview(),
+      ]);
+      setOrders(ordersResponse.orders);
+      setInventory(inventoryResponse);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '运营数据加载失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadData();
+  }, []);
+
+  const lowStockItems: InventoryOverviewItem[] = useMemo(() => (
+    inventory?.items
+      .filter((item: InventoryOverviewItem) => item.availableQty <= 10)
+      .sort((left: InventoryOverviewItem, right: InventoryOverviewItem) =>
+        left.availableQty - right.availableQty)
+      .slice(0, 12) ?? []
+  ), [inventory]);
+
+  const performAction = async (orderId: string, action: OrderAction): Promise<void> => {
+    try {
+      setProcessingOrderId(orderId);
+      await purchase.performOperationsAction(orderId, action, crypto.randomUUID());
+      toast.success('订单状态与库存流水已同步更新');
+      await loadData();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '操作失败');
+    } finally {
+      setProcessingOrderId('');
+    }
+  };
+
+  if (loading || !inventory) {
+    return (
+      <div className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_: unknown, index: number) => (
+            <Skeleton key={index} className="h-32 rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-96 rounded-xl" />
+      </div>
+    );
+  }
+
+  const activeOrders: number = orders.filter((order: OrderView) => (
+    order.status !== 'COMPLETED' && order.status !== 'CANCELLED'
+  )).length;
+
+  const stats = [
+    { label: '初始库存', value: inventory.totalInitialQty, icon: Warehouse },
+    { label: '可用库存', value: inventory.totalAvailableQty, icon: Boxes },
+    { label: '订单预留', value: inventory.totalReservedQty, icon: ClipboardCheck },
+    { label: '已售数量', value: inventory.totalSoldQty, icon: CheckCircle2 },
+  ];
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium text-primary">库存与履约</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight">内购运营台</h1>
+          <p className="mt-2 text-muted-foreground">{activeOrders} 笔处理中订单 · 所有库存变化均记录不可变流水</p>
+        </div>
+        <Button type="button" variant="outline" onClick={() => void loadData()}>
+          <RefreshCw />刷新数据
+        </Button>
+      </div>
+
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" data-ai-section-type="card-stat">
+        {stats.map((stat) => {
+          const Icon = stat.icon;
+          return (
+            <Card key={stat.label}>
+              <CardContent className="flex items-center justify-between gap-4 pt-6">
+                <div>
+                  <p className="text-sm text-muted-foreground">{stat.label}</p>
+                  <p className="mt-2 text-3xl font-semibold">{stat.value.toLocaleString()}</p>
+                </div>
+                <span className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon /></span>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </section>
+
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-xl font-semibold">订单履约</h2>
+          <p className="mt-1 text-sm text-muted-foreground">确认 → 配货 → 完成；完成时预留库存转为已售。</p>
+        </div>
+        <div className="space-y-4" data-ai-section-type="card-list">
+          {orders.map((order: OrderView) => {
+            const primaryAction: NextAction | null = nextAction(order.status);
+            const canCancel: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
+            return (
+              <Card key={order.id}>
+                <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
+                  <div>
+                    <CardTitle className="text-lg">{order.orderNo}</CardTitle>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {order.buyerName} · {dayjs(order.createdAt).format('MM-DD HH:mm')} · {order.totalItemQty} 件
+                    </p>
+                  </div>
+                  <Badge variant={order.status === 'CANCELLED' ? 'outline' : 'secondary'}>{statusText(order.status)}</Badge>
+                </CardHeader>
+                <CardContent className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="text-sm text-muted-foreground">
+                    {order.items.map((item) => `${item.productName} × ${item.quantity}`).join('；')}
+                    <span className="ml-3 font-semibold text-foreground">{money(order.payableAmountCents)}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {canCancel && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={processingOrderId === order.id}
+                        onClick={() => void performAction(order.id, 'CANCEL')}
+                      >
+                        <RotateCcw />取消并回补
+                      </Button>
+                    )}
+                    {primaryAction && (
+                      <Button
+                        type="button"
+                        disabled={processingOrderId === order.id}
+                        onClick={() => void performAction(order.id, primaryAction.action)}
+                      >
+                        {primaryAction.action === 'COMPLETE' ? <PackageCheck /> : <Truck />}
+                        {processingOrderId === order.id ? '处理中…' : primaryAction.label}
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-xl font-semibold">低库存提醒</h2>
+          <p className="mt-1 text-sm text-muted-foreground">可用库存不高于 10 件的商品，按库存从低到高排列。</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-ai-section-type="card-list">
+          {lowStockItems.map((item: InventoryOverviewItem) => (
+            <Card key={item.id}>
+              <CardContent className="flex items-start justify-between gap-4 pt-6">
+                <div className="min-w-0">
+                  <p className="line-clamp-2 font-medium">{item.name}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{item.skuCode} · {item.batchCount} 个批次</p>
+                </div>
+                <Badge variant={item.availableQty === 0 ? 'destructive' : 'secondary'}>{item.availableQty} 件</Badge>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+export default OperationsPage;
