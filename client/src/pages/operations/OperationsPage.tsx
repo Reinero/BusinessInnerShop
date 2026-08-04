@@ -283,12 +283,16 @@ const OperationsPage = () => {
         </div>
         <Card className="brand-page-card rounded-2xl">
           <CardContent className="space-y-5 pt-6">
-            {adminBroadScope && (
-              <div className="flex flex-col gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm font-medium text-destructive">检测到管理员角色包含全员、公开、部门或群组范围，分享链接可能让其他人获得管理员权限。</p>
-                <Button type="button" variant="destructive" disabled={Boolean(updatingAdminId)} onClick={() => void hardenAdminScope()}>立即收紧权限</Button>
-              </div>
-            )}
+            <div className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${adminBroadScope ? 'border-destructive/30 bg-destructive/5' : 'bg-muted/30'}`}>
+              <p className={`text-sm font-medium ${adminBroadScope ? 'text-destructive' : 'text-muted-foreground'}`}>
+                {adminBroadScope
+                  ? '检测到管理员角色包含宽泛成员范围，分享链接可能让其他人获得管理员权限。'
+                  : '管理员应仅保留明确指定的个人账号；可随时重新收紧并清除隐式成员范围。'}
+              </p>
+              <Button type="button" variant={adminBroadScope ? 'destructive' : 'outline'} disabled={Boolean(updatingAdminId)} onClick={() => void hardenAdminScope()}>
+                {adminBroadScope ? '立即收紧权限' : '重置为指定管理员'}
+              </Button>
+            </div>
             <div className="rounded-2xl border p-4">
               <h3 className="font-semibold">内购员工</h3>
               <p className="mt-1 text-sm text-muted-foreground">只有被添加到此名单的员工才能进入商城、下单和查看本人订单。</p>
