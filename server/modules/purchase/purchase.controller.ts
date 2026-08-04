@@ -7,6 +7,7 @@ import type {
   InventoryOverviewResponse,
   AddOperationsAdminRequest,
   OperationsAdminListResponse,
+  PurchaseIdentityListResponse,
   OrderActionRequest,
   OrderActionResponse,
   OrderListResponse,
@@ -101,6 +102,41 @@ export class PurchaseController {
     @Req() req: Request,
   ): Promise<OperationsAdminListResponse> {
     return this.purchaseService.removeOperationsAdmin(req.userContext.userId, userId);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Get('operations/identities')
+  async listPurchaseIdentities(): Promise<PurchaseIdentityListResponse> {
+    return this.purchaseService.listPurchaseIdentities();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/employees')
+  async addPurchaseEmployee(
+    @Body() body: AddOperationsAdminRequest,
+  ): Promise<PurchaseIdentityListResponse> {
+    await this.purchaseService.addRoleMember('purchase_employee', body.userId);
+    return this.purchaseService.listPurchaseIdentities();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Delete('operations/employees/:userId')
+  async removePurchaseEmployee(
+    @Param('userId') userId: string,
+  ): Promise<PurchaseIdentityListResponse> {
+    await this.purchaseService.removeRoleMember('purchase_employee', userId);
+    return this.purchaseService.listPurchaseIdentities();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/admins/harden')
+  async hardenAdminRole(@Req() req: Request): Promise<PurchaseIdentityListResponse> {
+    await this.purchaseService.hardenAdminRole(req.userContext.userId);
+    return this.purchaseService.listPurchaseIdentities();
   }
 
   @NeedLogin()

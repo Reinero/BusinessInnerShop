@@ -77,24 +77,40 @@ const OperationsPage = () => {
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
   const [admins, setAdmins] = useState<OperationsAdminView[]>([]);
+  const [adminBroadScope, setAdminBroadScope] = useState<boolean>(false);
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
   const [updatingAdminId, setUpdatingAdminId] = useState<string>('');
 
   const loadData = async (): Promise<void> => {
     try {
       setLoading(true);
-      const [ordersResponse, inventoryResponse, adminsResponse] = await Promise.all([
+      const [ordersResponse, inventoryResponse, identitiesResponse] = await Promise.all([
         purchase.listOperationsOrders(),
         purchase.getInventoryOverview(),
-        purchase.listOperationsAdmins(),
+        purchase.listPurchaseIdentities(),
       ]);
       setOrders(ordersResponse.orders);
       setInventory(inventoryResponse);
-      setAdmins(adminsResponse.admins);
+      setAdmins(identitiesResponse.admins);
+      setAdminBroadScope(identitiesResponse.adminBroadScope);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '运营数据加载失败');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const hardenAdminScope = async (): Promise<void> => {
+    try {
+      setUpdatingAdminId('harden');
+      const response = await purchase.hardenAdminRole();
+      setAdmins(response.admins);
+      setAdminBroadScope(response.adminBroadScope);
+      toast.success('管理员范围已收紧为指定人员');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '收紧管理员范围失败');
+    } finally {
+      setUpdatingAdminId('');
     }
   };
 
@@ -235,6 +251,16 @@ const OperationsPage = () => {
         </div>
         <Card className="brand-page-card rounded-2xl">
           <CardContent className="space-y-5 pt-6">
+            <div className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${adminBroadScope ? 'border-destructive/30 bg-destructive/5' : 'bg-muted/30'}`}>
+              <p className={`text-sm font-medium ${adminBroadScope ? 'text-destructive' : 'text-muted-foreground'}`}>
+                {adminBroadScope
+                  ? '检测到管理员角色包含宽泛成员范围，分享链接可能让其他人获得管理员权限。'
+                  : '管理员应仅保留明确指定的个人账号；可随时重新收紧并清除隐式成员范围。'}
+              </p>
+              <Button type="button" variant={adminBroadScope ? 'destructive' : 'outline'} disabled={Boolean(updatingAdminId)} onClick={() => void hardenAdminScope()}>
+                {adminBroadScope ? '立即收紧权限' : '重置为指定管理员'}
+              </Button>
+            </div>
             <div className="flex flex-col gap-3 md:flex-row md:items-end">
               <div className="min-w-0 flex-1">
                 <p className="mb-2 text-sm font-medium">选择员工</p>
