@@ -1,13 +1,15 @@
-import { Boxes, ReceiptText, ShoppingBag, UserRound } from 'lucide-react';
+import { Boxes, ReceiptText, ShoppingBag, Sparkles, UserRound } from 'lucide-react';
 import { CanRole } from '@lark-apaas/client-toolkit/auth';
 import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurrentUserProfile';
 import { NavLink, Outlet } from 'react-router-dom';
 
+import brandLogo from '@client/src/assets/brand/logo-expressions.png';
+
 const linkClassName = ({ isActive }: { isActive: boolean }): string => [
-  'inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+  'brand-nav-link inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors',
   isActive
-    ? 'bg-primary text-primary-foreground'
-    : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+    ? 'brand-nav-link-active bg-secondary/80 text-primary'
+    : 'text-muted-foreground hover:bg-secondary/60 hover:text-primary',
 ].join(' ');
 
 const Layout = () => {
@@ -15,16 +17,21 @@ const Layout = () => {
   const displayName: string = userInfo?.name || '飞书员工';
 
   return (
-    <div className="min-h-screen bg-muted/30 text-foreground">
-      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
-          <NavLink to="/" className="flex items-center gap-3">
-            <span className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <ShoppingBag className="size-5" />
-            </span>
-            <span>
-              <span className="block text-base font-semibold">员工内购</span>
-              <span className="block text-xs text-muted-foreground">低价好物 · 库存实时锁定</span>
+    <div className="min-h-screen text-foreground">
+      <header className="brand-header sticky top-0 z-40 border-b backdrop-blur-xl">
+        <div className="bg-primary px-4 py-1.5 text-center text-[11px] tracking-[0.16em] text-primary-foreground/88 sm:text-xs">
+          <span className="inline-flex items-center gap-2"><Sparkles className="size-3.5 text-[#5ee3df]" />EMPLOYEE PRIVILEGE · 爱碧生员工专属内购</span>
+        </div>
+        <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
+          <NavLink to="/" className="flex min-w-0 items-center gap-3" aria-label="爱碧生员工内购首页">
+            <img
+              src={brandLogo}
+              alt="LE EXPRESSIONS 爱碧生"
+              className="h-11 w-auto max-w-44 object-contain sm:h-12 sm:max-w-52"
+            />
+            <span className="hidden border-l border-border pl-3 md:block">
+              <span className="block text-sm font-semibold tracking-wide text-primary">员工内购</span>
+              <span className="block text-[11px] text-muted-foreground">INTERNAL SHOP</span>
             </span>
           </NavLink>
 
@@ -45,13 +52,13 @@ const Layout = () => {
             </CanRole>
           </nav>
 
-          <div className="order-2 flex items-center gap-2 rounded-full border bg-card px-3 py-2 text-sm sm:order-3">
-            <UserRound className="size-4 text-primary" />
+          <div className="order-2 flex items-center gap-2 rounded-full border border-[#0aa8b4]/20 bg-[#e8f8f6] px-3 py-2 text-sm text-primary shadow-sm sm:order-3">
+            <span className="flex size-7 items-center justify-center rounded-full bg-white text-[#08a7b4] shadow-sm"><UserRound className="size-4" /></span>
             <span className="max-w-32 truncate">{displayName}</span>
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-[1440px] px-4 py-6 lg:px-8 lg:py-8">
+      <main className="brand-main mx-auto max-w-[1480px] px-4 py-6 lg:px-8 lg:py-9">
         <Outlet />
       </main>
     </div>
