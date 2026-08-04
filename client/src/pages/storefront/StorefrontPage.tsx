@@ -383,7 +383,7 @@ const StorefrontPage = () => {
                   )}
                 </div>
 
-                <div className="shrink-0 space-y-4 border-t border-border/70 bg-white/95 p-5 shadow-[0_-12px_30px_rgba(10,55,87,0.06)] backdrop-blur">
+                <div className="shrink-0 space-y-4 border-t border-border/70 bg-white/95 p-5 shadow-[0_-12px_30px_rgba(10_55_87_0.06)] backdrop-blur">
                   <div className="space-y-2 text-sm">
                     <div className="flex justify-between gap-3"><span className="text-muted-foreground">商品金额</span><span>{money(goodsAmount)}</span></div>
                     <div className="flex justify-between gap-3"><span className="text-muted-foreground">预估邮费</span><span>{money(shippingFee)}</span></div>

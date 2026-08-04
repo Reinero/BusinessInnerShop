@@ -89,6 +89,7 @@ export interface OrderView {
   payableAmountCents: number;
   createdAt: string;
   updatedAt: string;
+  shippingInfoExpiresAt: string;
   shippingInfo: ShippingInfoView | null;
   items: OrderItemView[];
 }

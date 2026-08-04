@@ -9,6 +9,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import {
   AuthorizationSDK,
@@ -16,7 +18,7 @@ import {
   type PostgresJsDatabase,
   type UserSimpleDTO,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { and, asc, count, desc, eq, inArray, min, ne, sum } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, lte, min, ne, sql, sum } from 'drizzle-orm';
 
 import {
   ORDER_ACTIONS,
@@ -72,14 +74,55 @@ interface InventoryAggregateRow extends CatalogAggregateRow {
 }
 
 @Injectable()
-export class PurchaseService {
+export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger: Logger = new Logger(PurchaseService.name);
+  private expiryTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(
     @Inject(DRIZZLE_DATABASE)
     private readonly db: PostgresJsDatabase,
     private readonly authorizationSDK: AuthorizationSDK,
   ) {}
+
+  onModuleInit(): void {
+    this.expiryTimer = setInterval(() => {
+      void this.expireUnfinishedOrders();
+    }, 30_000);
+    this.expiryTimer.unref();
+    void this.expireUnfinishedOrders();
+  }
+
+  onModuleDestroy(): void {
+    if (this.expiryTimer) clearInterval(this.expiryTimer);
+  }
+
+  private async expireUnfinishedOrders(): Promise<void> {
+    try {
+      const expiredRows: Pick<OrderRow, 'id'>[] = await this.db
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(
+          eq(orders.status, 'SUBMITTED'),
+          isNull(orders.shippingInfoCompletedAt),
+          lte(orders.createdAt, new Date(Date.now() - 15 * 60 * 1000)),
+        ))
+        .orderBy(asc(orders.createdAt), asc(orders.id))
+        .limit(100);
+      await Promise.all(expiredRows.map((order: Pick<OrderRow, 'id'>) =>
+        this.insertActionCommand(
+          order.id,
+          'CANCEL',
+          '__system_shipping_expiry__',
+          true,
+          `shipping-expiry-${order.id}`,
+        )));
+    } catch (error: unknown) {
+      this.logger.error(
+        '清理超时未填写收货信息订单失败',
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+  }
 
   async listOperationsAdmins(): Promise<OperationsAdminListResponse> {
     const response = await this.authorizationSDK.members.list('purchase_ops_admin', {
@@ -209,6 +252,7 @@ export class PurchaseService {
   }
 
   async getCatalog(): Promise<CatalogResponse> {
+    await this.expireUnfinishedOrders();
     const rows: CatalogAggregateRow[] = await this.db
       .select({
         id: products.id,
@@ -330,6 +374,7 @@ export class PurchaseService {
   }
 
   async listMyOrders(buyerId: string): Promise<OrderListResponse> {
+    await this.expireUnfinishedOrders();
     const rows: OrderRow[] = await this.db
       .select()
       .from(orders)
@@ -340,6 +385,7 @@ export class PurchaseService {
   }
 
   async getMyOrder(orderId: string, buyerId: string): Promise<OrderView> {
+    await this.expireUnfinishedOrders();
     return this.getOrderView(orderId, buyerId);
   }
 
@@ -348,6 +394,7 @@ export class PurchaseService {
     buyerId: string,
     input: ShippingInfoRequest,
   ): Promise<OrderActionResponse> {
+    await this.expireUnfinishedOrders();
     const shippingInfo: ShippingInfoRequest = this.normalizeShippingInfo(input);
     const updatedRows: OrderRow[] = await this.db
       .update(orders)
@@ -360,6 +407,7 @@ export class PurchaseService {
         eq(orders.id, orderId),
         eq(orders.buyerId, buyerId),
         inArray(orders.status, ['SUBMITTED', 'CONFIRMED']),
+        sql`(${orders.shippingInfoCompletedAt} IS NOT NULL OR ${orders.createdAt} + INTERVAL '15 minutes' > CURRENT_TIMESTAMP)`,
       ))
       .returning();
     if (!updatedRows[0]) {
@@ -369,6 +417,9 @@ export class PurchaseService {
         .where(and(eq(orders.id, orderId), eq(orders.buyerId, buyerId)))
         .limit(1);
       if (!ownedRows[0]) throw new NotFoundException('订单不存在');
+      if (ownedRows[0].status === 'CANCELLED' && !ownedRows[0].shippingInfoCompletedAt) {
+        throw new ConflictException('已超过 15 分钟填写时限，订单已自动取消并恢复库存');
+      }
       throw new ConflictException('订单已进入配货阶段，收货信息不能再修改');
     }
     return { order: await this.buildOrderView(updatedRows[0]) };
@@ -392,6 +443,7 @@ export class PurchaseService {
   }
 
   async listOperationsOrders(): Promise<OrderListResponse> {
+    await this.expireUnfinishedOrders();
     const rows: OrderRow[] = await this.db
       .select()
       .from(orders)
@@ -669,6 +721,7 @@ export class PurchaseService {
       payableAmountCents: row.payableAmountCents,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      shippingInfoExpiresAt: new Date(row.createdAt.getTime() + 15 * 60 * 1000).toISOString(),
       shippingInfo: row.shippingInfoCompletedAt
         && row.recipientName
         && row.mobile
