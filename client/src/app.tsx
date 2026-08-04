@@ -8,11 +8,12 @@ import OperationsPage from './pages/operations/OperationsPage';
 import ProtectedOperationsRoute from './pages/operations/ProtectedOperationsRoute';
 import StorefrontPage from './pages/storefront/StorefrontPage';
 import ShippingPage from './pages/checkout/ShippingPage';
+import ProtectedPurchaseRoute from './pages/ProtectedPurchaseRoute';
 
 const RoutesComponent = () => {
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route element={<ProtectedPurchaseRoute><Layout /></ProtectedPurchaseRoute>}>
         <Route index element={<StorefrontPage />} />
         <Route path="orders" element={<MyOrdersPage />} />
         <Route path="orders/:id/shipping" element={<ShippingPage />} />

@@ -77,24 +77,72 @@ const OperationsPage = () => {
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
   const [admins, setAdmins] = useState<OperationsAdminView[]>([]);
+  const [employees, setEmployees] = useState<OperationsAdminView[]>([]);
+  const [selectedEmployee, setSelectedEmployee] = useState<User | null>(null);
+  const [adminBroadScope, setAdminBroadScope] = useState<boolean>(false);
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
   const [updatingAdminId, setUpdatingAdminId] = useState<string>('');
 
   const loadData = async (): Promise<void> => {
     try {
       setLoading(true);
-      const [ordersResponse, inventoryResponse, adminsResponse] = await Promise.all([
+      const [ordersResponse, inventoryResponse, identitiesResponse] = await Promise.all([
         purchase.listOperationsOrders(),
         purchase.getInventoryOverview(),
-        purchase.listOperationsAdmins(),
+        purchase.listPurchaseIdentities(),
       ]);
       setOrders(ordersResponse.orders);
       setInventory(inventoryResponse);
-      setAdmins(adminsResponse.admins);
+      setAdmins(identitiesResponse.admins);
+      setEmployees(identitiesResponse.employees);
+      setAdminBroadScope(identitiesResponse.adminBroadScope);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '运营数据加载失败');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const addEmployee = async (): Promise<void> => {
+    const userId = selectedEmployee?.user_id;
+    if (!userId) return;
+    try {
+      setUpdatingAdminId(userId);
+      const response = await purchase.addPurchaseEmployee(userId);
+      setEmployees(response.employees);
+      setSelectedEmployee(null);
+      toast.success('已分配内购员工身份');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '添加内购员工失败');
+    } finally {
+      setUpdatingAdminId('');
+    }
+  };
+
+  const removeEmployee = async (userId: string): Promise<void> => {
+    try {
+      setUpdatingAdminId(userId);
+      const response = await purchase.removePurchaseEmployee(userId);
+      setEmployees(response.employees);
+      toast.success('内购员工身份已移除');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '移除内购员工失败');
+    } finally {
+      setUpdatingAdminId('');
+    }
+  };
+
+  const hardenAdminScope = async (): Promise<void> => {
+    try {
+      setUpdatingAdminId('harden');
+      const response = await purchase.hardenAdminRole();
+      setAdmins(response.admins);
+      setAdminBroadScope(response.adminBroadScope);
+      toast.success('管理员范围已收紧为指定人员');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '收紧管理员范围失败');
+    } finally {
+      setUpdatingAdminId('');
     }
   };
 
@@ -235,6 +283,31 @@ const OperationsPage = () => {
         </div>
         <Card className="brand-page-card rounded-2xl">
           <CardContent className="space-y-5 pt-6">
+            {adminBroadScope && (
+              <div className="flex flex-col gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm font-medium text-destructive">检测到管理员角色包含全员、公开、部门或群组范围，分享链接可能让其他人获得管理员权限。</p>
+                <Button type="button" variant="destructive" disabled={Boolean(updatingAdminId)} onClick={() => void hardenAdminScope()}>立即收紧权限</Button>
+              </div>
+            )}
+            <div className="rounded-2xl border p-4">
+              <h3 className="font-semibold">内购员工</h3>
+              <p className="mt-1 text-sm text-muted-foreground">只有被添加到此名单的员工才能进入商城、下单和查看本人订单。</p>
+              <div className="mt-4 flex flex-col gap-3 md:flex-row md:items-end">
+                <div className="min-w-0 flex-1">
+                  <UserSelect value={selectedEmployee} valueType="object" multiple={false} accountType="apaas" placeholder="搜索并添加内购员工" onChange={(value) => setSelectedEmployee(value as User | null)} />
+                </div>
+                <Button type="button" disabled={!selectedEmployee?.user_id || Boolean(updatingAdminId)} onClick={() => void addEmployee()}><UserPlus />添加内购员工</Button>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {employees.map((employee) => (
+                  <Badge key={employee.userId} variant="secondary" className="gap-2 px-3 py-2">
+                    {employee.name}
+                    <button type="button" aria-label={`移除内购员工 ${employee.name}`} onClick={() => void removeEmployee(employee.userId)}><UserMinus className="size-3.5" /></button>
+                  </Badge>
+                ))}
+                {employees.length === 0 && <p className="text-sm text-muted-foreground">尚未添加内购员工。</p>}
+              </div>
+            </div>
             <div className="flex flex-col gap-3 md:flex-row md:items-end">
               <div className="min-w-0 flex-1">
                 <p className="mb-2 text-sm font-medium">选择员工</p>

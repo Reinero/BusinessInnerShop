@@ -141,6 +141,12 @@ export interface AddOperationsAdminRequest {
   userId: string;
 }
 
+export interface PurchaseIdentityListResponse {
+  employees: OperationsAdminView[];
+  admins: OperationsAdminView[];
+  adminBroadScope: boolean;
+}
+
 export interface ApiErrorPayload {
   error?: {
     code?: string;

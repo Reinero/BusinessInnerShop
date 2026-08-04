@@ -26,6 +26,8 @@ import {
   type InventoryOverviewItem,
   type InventoryOverviewResponse,
   type OperationsAdminListResponse,
+  type OperationsAdminView,
+  type PurchaseIdentityListResponse,
   type OrderAction,
   type OrderActionResponse,
   type OrderItemView,
@@ -94,6 +96,86 @@ export class PurchaseService {
       })).filter((user) => Boolean(user.userId)),
       total: response.total,
     };
+  }
+
+  async listPurchaseIdentities(): Promise<PurchaseIdentityListResponse> {
+    await this.ensureEmployeeRole();
+    const [employeeResponse, adminResponse] = await Promise.all([
+      this.authorizationSDK.members.list('purchase_employee', { page: 1, pageSize: 200 }),
+      this.authorizationSDK.members.list('purchase_ops_admin', { page: 1, pageSize: 200 }),
+    ]);
+    return {
+      employees: this.mapRoleUsers(employeeResponse.members.userList ?? []),
+      admins: this.mapRoleUsers(adminResponse.members.userList ?? []),
+      adminBroadScope: Boolean(
+        adminResponse.members.allEmployees
+        || adminResponse.members.public
+        || (adminResponse.members.departmentList?.length ?? 0) > 0
+        || (adminResponse.members.groupChatList?.length ?? 0) > 0,
+      ),
+    };
+  }
+
+  async addRoleMember(roleId: string, userIdInput: string): Promise<void> {
+    const userId = String(userIdInput ?? '').trim();
+    if (!userId) throw new BadRequestException('请选择员工');
+    if (roleId === 'purchase_employee') await this.ensureEmployeeRole();
+    await this.authorizationSDK.members.add(roleId, {
+      members: { userList: [{ userID: userId }] },
+    });
+  }
+
+  async removeRoleMember(roleId: string, userIdInput: string): Promise<void> {
+    const userId = String(userIdInput ?? '').trim();
+    if (!userId) throw new BadRequestException('员工 ID 无效');
+    await this.authorizationSDK.members.remove(roleId, {
+      members: { userList: [{ userID: userId }] },
+    });
+  }
+
+  async hardenAdminRole(actorId: string): Promise<void> {
+    const current = await this.authorizationSDK.members.list('purchase_ops_admin', {
+      page: 1,
+      pageSize: 200,
+    });
+    const userIds = new Set(
+      (current.members.userList ?? [])
+        .map((user: UserSimpleDTO) => user.userID ?? user.miaodaUserID ?? '')
+        .filter(Boolean),
+    );
+    userIds.add(actorId);
+    await this.authorizationSDK.members.clear('purchase_ops_admin');
+    await this.authorizationSDK.members.add('purchase_ops_admin', {
+      members: { userList: Array.from(userIds).map((userID) => ({ userID })) },
+    });
+  }
+
+  private async ensureEmployeeRole(): Promise<void> {
+    try {
+      await this.authorizationSDK.roles.get('purchase_employee');
+    } catch {
+      try {
+        await this.authorizationSDK.roles.create({
+          role: {
+            bizID: 'purchase_employee',
+            name: '内购员工',
+            description: '允许访问员工内购、本人订单与收货信息',
+          },
+        });
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.toLowerCase().includes('exist')) throw error;
+      }
+    }
+  }
+
+  private mapRoleUsers(users: UserSimpleDTO[]): OperationsAdminView[] {
+    return users.map((user: UserSimpleDTO) => ({
+      userId: user.userID ?? user.miaodaUserID ?? '',
+      name: this.resolveI18nName(user.name),
+      avatar: user.avatar ?? null,
+      email: user.email ?? null,
+    })).filter((user: OperationsAdminView) => Boolean(user.userId));
   }
 
   async addOperationsAdmin(userIdInput: string): Promise<OperationsAdminListResponse> {

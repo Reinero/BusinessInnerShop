@@ -7,6 +7,7 @@ import type {
   CatalogResponse,
   InventoryOverviewResponse,
   OperationsAdminListResponse,
+  PurchaseIdentityListResponse,
   OrderAction,
   OrderActionResponse,
   OrderListResponse,
@@ -125,6 +126,24 @@ export const removeOperationsAdmin = async (userId: string): Promise<OperationsA
   request<OperationsAdminListResponse>({
     url: `/api/purchase/operations/admins/${encodeURIComponent(userId)}`,
     method: 'DELETE',
+  });
+
+export const listPurchaseIdentities = async (): Promise<PurchaseIdentityListResponse> =>
+  request<PurchaseIdentityListResponse>({ url: '/api/purchase/operations/identities', method: 'GET' });
+
+export const addPurchaseEmployee = async (userId: string): Promise<PurchaseIdentityListResponse> =>
+  request<PurchaseIdentityListResponse>({
+    url: '/api/purchase/operations/employees', method: 'POST', data: { userId },
+  });
+
+export const removePurchaseEmployee = async (userId: string): Promise<PurchaseIdentityListResponse> =>
+  request<PurchaseIdentityListResponse>({
+    url: `/api/purchase/operations/employees/${encodeURIComponent(userId)}`, method: 'DELETE',
+  });
+
+export const hardenAdminRole = async (): Promise<PurchaseIdentityListResponse> =>
+  request<PurchaseIdentityListResponse>({
+    url: '/api/purchase/operations/admins/harden', method: 'POST',
   });
 
 export const performOperationsAction = async (
