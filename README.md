@@ -10,6 +10,7 @@
 - 下单时整单验库，任一商品不足则整单回滚，不产生部分扣减。
 - 批次按有效期、生产日期、批次 ID 顺序执行 FEFO。
 - 取消订单将全部 ACTIVE 预留一次性转为 RELEASED 并回补可用库存。
+- 下单后 15 分钟内未填写收货信息，订单自动取消并原子恢复库存；取消命令幂等键与数据库行锁保证多实例只释放一次。
 - 完成订单将预留库存转为已售，库存流水不可变。
 
 ## 一致性边界
@@ -35,6 +36,7 @@ flowchart LR
 - 生成器：`node scripts/generate-inventory-seed.js`
 - 数据结构迁移：`migrations/001_inventory_order_schema.sql`
 - 商品与批次种子：`migrations/002_inventory_seed.sql`
+- 收货信息与管理员能力：`migrations/003_shipping_admin_export.sql`
 - 基线：111 个 SKU、158 个批次、48,226 件库存。
 
 ## 本地开发

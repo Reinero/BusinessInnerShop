@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, MapPin, PackageCheck, Phone, UserRound } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock3, MapPin, PackageCheck, Phone, UserRound } from 'lucide-react';
 import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurrentUserProfile';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -29,6 +29,12 @@ const ShippingPage = () => {
   const [form, setForm] = useState<ShippingInfoRequest>(initialShippingInfo);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
+  const [now, setNow] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const loadOrder = async (): Promise<void> => {
@@ -86,7 +92,14 @@ const ShippingPage = () => {
     );
   }
 
-  const canEdit: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
+  const remainingSeconds: number = Math.max(
+    0,
+    Math.ceil((new Date(order.shippingInfoExpiresAt).getTime() - now) / 1000),
+  );
+  const isAwaitingShipping: boolean = order.status === 'SUBMITTED' && !order.shippingInfo;
+  const canEdit: boolean = (order.status === 'SUBMITTED' || order.status === 'CONFIRMED')
+    && (!isAwaitingShipping || remainingSeconds > 0);
+  const countdown: string = `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -101,6 +114,14 @@ const ShippingPage = () => {
             <p className="brand-eyebrow text-[11px] font-semibold text-[#0797a3]">SHIPPING INFORMATION</p>
             <CardTitle className="brand-display mt-2 text-3xl text-primary">登记收货信息</CardTitle>
             <p className="text-sm leading-6 text-muted-foreground">信息仅用于本次员工内购配送，并会记录在订单和供货清单中。</p>
+            {isAwaitingShipping && (
+              <div className={`mt-4 flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold ${remainingSeconds > 0 ? 'bg-[#fff4dd] text-[#9a5b12]' : 'bg-red-50 text-red-700'}`}>
+                <Clock3 className="size-4" />
+                {remainingSeconds > 0
+                  ? <>请在 <span className="font-mono text-base">{countdown}</span> 内完成，超时订单自动取消并恢复库存</>
+                  : '填写时间已结束，订单正在自动取消，请返回重新选购'}
+              </div>
+            )}
           </CardHeader>
           <CardContent className="p-6 sm:p-8">
             <form className="space-y-5" onSubmit={(event) => void submit(event)}>
