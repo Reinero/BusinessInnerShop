@@ -19,12 +19,10 @@ function failAndExit(step, body) {
 
 function runLint() {
   const cwd = process.cwd();
-  const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const res = spawnSync(npmCommand, ['run', 'lint'], {
+  const res = spawnSync('npm', ['run', 'lint'], {
     cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.env,
-    shell: process.platform === 'win32',
   });
   if (res.error) {
     failAndExit('lint', String(res.error.message || res.error));
