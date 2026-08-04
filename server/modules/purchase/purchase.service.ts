@@ -4,14 +4,17 @@ import * as XLSX from 'xlsx';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
+  AuthorizationSDK,
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
+  type UserSimpleDTO,
 } from '@lark-apaas/fullstack-nestjs-core';
 import { and, asc, count, desc, eq, inArray, min, ne, sum } from 'drizzle-orm';
 
@@ -22,6 +25,7 @@ import {
   type CatalogResponse,
   type InventoryOverviewItem,
   type InventoryOverviewResponse,
+  type OperationsAdminListResponse,
   type OrderAction,
   type OrderActionResponse,
   type OrderItemView,
@@ -72,7 +76,54 @@ export class PurchaseService {
   constructor(
     @Inject(DRIZZLE_DATABASE)
     private readonly db: PostgresJsDatabase,
+    private readonly authorizationSDK: AuthorizationSDK,
   ) {}
+
+  async listOperationsAdmins(): Promise<OperationsAdminListResponse> {
+    const response = await this.authorizationSDK.members.list('purchase_ops_admin', {
+      type: 'User',
+      page: 1,
+      pageSize: 200,
+    });
+    return {
+      admins: (response.members.userList ?? []).map((user: UserSimpleDTO) => ({
+        userId: user.userID ?? user.miaodaUserID ?? '',
+        name: this.resolveI18nName(user.name),
+        avatar: user.avatar ?? null,
+        email: user.email ?? null,
+      })).filter((user) => Boolean(user.userId)),
+      total: response.total,
+    };
+  }
+
+  async addOperationsAdmin(userIdInput: string): Promise<OperationsAdminListResponse> {
+    const userId = String(userIdInput ?? '').trim();
+    if (!userId) throw new BadRequestException('请选择要添加的员工');
+    await this.authorizationSDK.members.add('purchase_ops_admin', {
+      members: { userList: [{ userID: userId }] },
+    });
+    return this.listOperationsAdmins();
+  }
+
+  async removeOperationsAdmin(
+    actorId: string,
+    targetUserIdInput: string,
+  ): Promise<OperationsAdminListResponse> {
+    const targetUserId = String(targetUserIdInput ?? '').trim();
+    if (!targetUserId) throw new BadRequestException('管理员 ID 无效');
+    if (actorId === targetUserId) {
+      throw new ForbiddenException('不能移除自己的管理员权限，请由其他管理员操作');
+    }
+    await this.authorizationSDK.members.remove('purchase_ops_admin', {
+      members: { userList: [{ userID: targetUserId }] },
+    });
+    return this.listOperationsAdmins();
+  }
+
+  private resolveI18nName(name: UserSimpleDTO['name']): string {
+    if (!name) return '未命名员工';
+    return name['zh_cn'] ?? name['2052'] ?? Object.values(name)[0] ?? '未命名员工';
+  }
 
   async getCatalog(): Promise<CatalogResponse> {
     const rows: CatalogAggregateRow[] = await this.db

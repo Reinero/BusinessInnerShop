@@ -5,6 +5,9 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
+  ShieldCheck,
+  UserPlus,
+  UserMinus,
   MapPin,
   PackageCheck,
   Phone,
@@ -18,11 +21,14 @@ import { toast } from 'sonner';
 import type {
   InventoryOverviewItem,
   InventoryOverviewResponse,
+  OperationsAdminView,
   OrderAction,
   OrderStatus,
   OrderView,
 } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
+import { UserSelect } from '@client/src/components/business-ui/user-select';
+import type { User } from '@client/src/components/business-ui/types/user';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,6 +41,7 @@ import {
   AlertDialogTrigger,
 } from '@client/src/components/ui/alert-dialog';
 import { Badge } from '@client/src/components/ui/badge';
+import { Avatar, AvatarFallback, AvatarImage } from '@client/src/components/ui/avatar';
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
 import { Skeleton } from '@client/src/components/ui/skeleton';
@@ -67,20 +74,57 @@ const OperationsPage = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
+  const [admins, setAdmins] = useState<OperationsAdminView[]>([]);
+  const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
+  const [updatingAdminId, setUpdatingAdminId] = useState<string>('');
 
   const loadData = async (): Promise<void> => {
     try {
       setLoading(true);
-      const [ordersResponse, inventoryResponse] = await Promise.all([
+      const [ordersResponse, inventoryResponse, adminsResponse] = await Promise.all([
         purchase.listOperationsOrders(),
         purchase.getInventoryOverview(),
+        purchase.listOperationsAdmins(),
       ]);
       setOrders(ordersResponse.orders);
       setInventory(inventoryResponse);
+      setAdmins(adminsResponse.admins);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '运营数据加载失败');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const addAdmin = async (): Promise<void> => {
+    const userId = selectedAdmin?.user_id;
+    if (!userId) {
+      toast.error('请先选择一名员工');
+      return;
+    }
+    try {
+      setUpdatingAdminId(userId);
+      const response = await purchase.addOperationsAdmin(userId);
+      setAdmins(response.admins);
+      setSelectedAdmin(null);
+      toast.success('管理员已添加，权限将在其下次进入应用时生效');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '添加管理员失败');
+    } finally {
+      setUpdatingAdminId('');
+    }
+  };
+
+  const removeAdmin = async (userId: string): Promise<void> => {
+    try {
+      setUpdatingAdminId(userId);
+      const response = await purchase.removeOperationsAdmin(userId);
+      setAdmins(response.admins);
+      toast.success('管理员权限已移除');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '移除管理员失败');
+    } finally {
+      setUpdatingAdminId('');
     }
   };
 
@@ -178,6 +222,69 @@ const OperationsPage = () => {
             </Card>
           );
         })}
+      </section>
+
+      <section className="space-y-4">
+        <div>
+          <h2 className="brand-display flex items-center gap-2 text-2xl font-semibold text-primary">
+            <ShieldCheck className="size-6 text-[#0797a3]" />管理员管理
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">管理员可进入运营台、处理与取消订单、恢复库存并导出供货 Excel。</p>
+        </div>
+        <Card className="brand-page-card rounded-2xl">
+          <CardContent className="space-y-5 pt-6">
+            <div className="flex flex-col gap-3 md:flex-row md:items-end">
+              <div className="min-w-0 flex-1">
+                <p className="mb-2 text-sm font-medium">选择员工</p>
+                <UserSelect
+                  value={selectedAdmin}
+                  valueType="object"
+                  multiple={false}
+                  accountType="apaas"
+                  placeholder="搜索姓名并选择员工"
+                  onChange={(value) => setSelectedAdmin(value as User | null)}
+                />
+              </div>
+              <Button type="button" className="md:min-w-36" disabled={!selectedAdmin?.user_id || Boolean(updatingAdminId)} onClick={() => void addAdmin()}>
+                <UserPlus />添加管理员
+              </Button>
+            </div>
+            <p className="rounded-xl bg-[#edf9f7] px-4 py-3 text-sm text-[#35536c]">
+              权限直接写入妙搭角色，由平台统一鉴权。为防止误锁定，管理员不能移除自己的权限。
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {admins.map((admin) => (
+                <div key={admin.userId} className="flex items-center gap-3 rounded-xl border bg-white p-3">
+                  <Avatar className="size-10">
+                    <AvatarImage src={admin.avatar ?? undefined} alt={admin.name} />
+                    <AvatarFallback>{admin.name.slice(0, 1)}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{admin.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{admin.email ?? '妙搭员工账号'}</p>
+                  </div>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button type="button" size="icon" variant="ghost" aria-label={`移除管理员 ${admin.name}`} disabled={Boolean(updatingAdminId)}>
+                        <UserMinus className="size-4" />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>移除 {admin.name} 的管理员权限？</AlertDialogTitle>
+                        <AlertDialogDescription>移除后该员工将不能再进入运营台，已产生的订单和库存流水不受影响。</AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>取消</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void removeAdmin(admin.userId)}>确认移除</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
       </section>
 
       <section className="space-y-4">
