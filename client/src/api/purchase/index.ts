@@ -6,6 +6,7 @@ import type {
   ApiErrorPayload,
   CatalogResponse,
   InventoryOverviewResponse,
+  OperationsAdminListResponse,
   OrderAction,
   OrderActionResponse,
   OrderListResponse,
@@ -105,6 +106,25 @@ export const getInventoryOverview = async (): Promise<InventoryOverviewResponse>
   request<InventoryOverviewResponse>({
     url: '/api/purchase/operations/inventory',
     method: 'GET',
+  });
+
+export const listOperationsAdmins = async (): Promise<OperationsAdminListResponse> =>
+  request<OperationsAdminListResponse>({
+    url: '/api/purchase/operations/admins',
+    method: 'GET',
+  });
+
+export const addOperationsAdmin = async (userId: string): Promise<OperationsAdminListResponse> =>
+  request<OperationsAdminListResponse>({
+    url: '/api/purchase/operations/admins',
+    method: 'POST',
+    data: { userId },
+  });
+
+export const removeOperationsAdmin = async (userId: string): Promise<OperationsAdminListResponse> =>
+  request<OperationsAdminListResponse>({
+    url: `/api/purchase/operations/admins/${encodeURIComponent(userId)}`,
+    method: 'DELETE',
   });
 
 export const performOperationsAction = async (

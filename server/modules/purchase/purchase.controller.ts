@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { CanRole, NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
 import type { Request, Response } from 'express';
 
 import type {
   CatalogResponse,
   InventoryOverviewResponse,
+  AddOperationsAdminRequest,
+  OperationsAdminListResponse,
   OrderActionRequest,
   OrderActionResponse,
   OrderListResponse,
@@ -73,6 +75,32 @@ export class PurchaseController {
       req.userContext.userId,
       body.idempotencyKey,
     );
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Get('operations/admins')
+  async listOperationsAdmins(): Promise<OperationsAdminListResponse> {
+    return this.purchaseService.listOperationsAdmins();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/admins')
+  async addOperationsAdmin(
+    @Body() body: AddOperationsAdminRequest,
+  ): Promise<OperationsAdminListResponse> {
+    return this.purchaseService.addOperationsAdmin(body.userId);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Delete('operations/admins/:userId')
+  async removeOperationsAdmin(
+    @Param('userId') userId: string,
+    @Req() req: Request,
+  ): Promise<OperationsAdminListResponse> {
+    return this.purchaseService.removeOperationsAdmin(req.userContext.userId, userId);
   }
 
   @NeedLogin()

@@ -125,6 +125,22 @@ export interface InventoryOverviewResponse {
   totalSoldQty: number;
 }
 
+export interface OperationsAdminView {
+  userId: string;
+  name: string;
+  avatar: string | null;
+  email: string | null;
+}
+
+export interface OperationsAdminListResponse {
+  admins: OperationsAdminView[];
+  total: number;
+}
+
+export interface AddOperationsAdminRequest {
+  userId: string;
+}
+
 export interface ApiErrorPayload {
   error?: {
     code?: string;
