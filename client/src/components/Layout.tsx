@@ -4,6 +4,7 @@ import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurre
 import { NavLink, Outlet } from 'react-router-dom';
 
 import brandLogo from '@client/src/assets/brand/logo-expressions.png';
+import { Image } from '@client/src/components/ui/image';
 
 const linkClassName = ({ isActive }: { isActive: boolean }): string => [
   'brand-nav-link inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors',
@@ -24,7 +25,7 @@ const Layout = () => {
         </div>
         <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
           <NavLink to="/" className="flex min-w-0 items-center gap-3" aria-label="爱碧生员工内购首页">
-            <img
+            <Image
               src={brandLogo}
               alt="LE EXPRESSIONS 爱碧生"
               className="h-11 w-auto max-w-44 object-contain sm:h-12 sm:max-w-52"

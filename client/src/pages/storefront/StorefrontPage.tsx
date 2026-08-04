@@ -32,6 +32,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@client/src/components/ui/empty';
 import { Input } from '@client/src/components/ui/input';
 import { Skeleton } from '@client/src/components/ui/skeleton';
+import { UniversalLink } from '@lark-apaas/client-toolkit/components/UniversalLink';
+import { Image } from '@client/src/components/ui/image';
 
 const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
 
@@ -166,7 +168,7 @@ const StorefrontPage = () => {
   return (
     <div className="space-y-7 lg:space-y-9">
       <section className="brand-hero p-6 sm:p-8 lg:p-12">
-        <img className="brand-hero-media" src={heroImage} alt="" aria-hidden="true" />
+        <Image className="brand-hero-media" src={heroImage} alt="" aria-hidden="true" />
         <div className="brand-hero-overlay" aria-hidden="true" />
         <div className="relative z-10 flex min-h-[274px] max-w-[650px] flex-col justify-center">
           <div className="brand-eyebrow mb-5 inline-flex w-fit items-center gap-2 rounded-full border border-[#08a7b4]/20 bg-white/80 px-4 py-2 text-[11px] font-semibold text-[#087f8b] shadow-sm backdrop-blur">
@@ -180,9 +182,9 @@ const StorefrontPage = () => {
             把专业院线护理带回日常。登录身份自动识别，挑选心仪好物，系统在提交瞬间完成整单验库与库存锁定。
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <a href="#brand-products" className="inline-flex h-11 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-lg shadow-[#103f70]/15 transition hover:-translate-y-0.5 hover:bg-[#092f57]">
+            <UniversalLink to="#brand-products" className="inline-flex h-11 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-lg shadow-[#103f70]/15 transition hover:-translate-y-0.5 hover:bg-[#092f57]">
               开始选购
-            </a>
+            </UniversalLink>
             <span className="inline-flex h-11 items-center gap-2 rounded-full border border-white/70 bg-white/72 px-5 text-sm font-medium text-primary shadow-sm backdrop-blur">
               <LockKeyhole className="size-4 text-[#08a7b4]" />员工身份专享
             </span>
