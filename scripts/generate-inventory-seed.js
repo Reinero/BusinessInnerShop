@@ -75,6 +75,10 @@ for (let rowIndex = 3; rowIndex < rows.length; rowIndex += 1) {
 const lines = [
   'BEGIN;',
   '',
+  'INSERT INTO purchase_settings(id)',
+  'VALUES (1)',
+  'ON CONFLICT (id) DO NOTHING;',
+  '',
   '-- 商品主数据：同一 SKU 多批次只生成一条商品记录。',
 ];
 
@@ -126,4 +130,3 @@ process.stdout.write(
     outputPath,
   }) + '\n',
 );
-

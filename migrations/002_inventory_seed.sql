@@ -1,5 +1,9 @@
 BEGIN;
 
+INSERT INTO purchase_settings(id)
+VALUES (1)
+ON CONFLICT (id) DO NOTHING;
+
 -- 商品主数据：同一 SKU 多批次只生成一条商品记录。
 INSERT INTO products(
   sku_code, barcode, style_code, name, specification, category, price_cents, is_sample
