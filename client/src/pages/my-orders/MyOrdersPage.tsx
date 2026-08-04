@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
-import { PackageOpen, RefreshCw, RotateCcw } from 'lucide-react';
+import { MapPin, PackageOpen, Pencil, Phone, RefreshCw, RotateCcw } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type { OrderStatus, OrderView } from '@shared/api.interface';
@@ -106,6 +107,7 @@ const MyOrdersPage = () => {
         <div className="space-y-4" data-ai-section-type="card-list">
           {orders.map((order: OrderView) => {
             const canCancel: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
+            const canEditShipping: boolean = canCancel;
             return (
               <Card key={order.id} className="brand-page-card overflow-hidden rounded-2xl">
                 <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
@@ -127,11 +129,28 @@ const MyOrdersPage = () => {
                       </div>
                     ))}
                   </div>
+                  <div className="rounded-xl border border-[#08a7b4]/15 bg-[#edf9f7]/70 p-4 text-sm">
+                    {order.shippingInfo ? (
+                      <div className="space-y-1.5 text-[#35536c]">
+                        <p className="font-medium text-primary">收货人：{order.shippingInfo.recipientName}</p>
+                        <p className="flex items-center gap-2"><Phone className="size-4 text-[#0797a3]" />{order.shippingInfo.mobile}</p>
+                        <p className="flex items-start gap-2"><MapPin className="mt-0.5 size-4 shrink-0 text-[#0797a3]" />{order.shippingInfo.province}{order.shippingInfo.city}{order.shippingInfo.district}{order.shippingInfo.addressDetail}</p>
+                      </div>
+                    ) : (
+                      <p className="font-medium text-warning">收货信息待登记，管理员暂不能确认订单。</p>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
                     <div className="text-sm text-muted-foreground">
                       商品 {money(order.totalAmountCents)} + 邮费 {money(order.shippingFeeCents)}
                       <span className="ml-3 text-base font-semibold text-foreground">合计 {money(order.payableAmountCents)}</span>
                     </div>
+                    <div className="flex flex-wrap gap-2">
+                    {canEditShipping && (
+                      <Button asChild type="button" variant={order.shippingInfo ? 'outline' : 'default'}>
+                        <Link to={`/orders/${order.id}/shipping`}><Pencil />{order.shippingInfo ? '修改收货信息' : '填写收货信息'}</Link>
+                      </Button>
+                    )}
                     {canCancel && (
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
@@ -153,6 +172,7 @@ const MyOrdersPage = () => {
                         </AlertDialogContent>
                       </AlertDialog>
                     )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>

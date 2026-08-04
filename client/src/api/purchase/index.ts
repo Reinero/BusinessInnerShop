@@ -9,6 +9,8 @@ import type {
   OrderAction,
   OrderActionResponse,
   OrderListResponse,
+  OrderView,
+  ShippingInfoRequest,
   SubmitOrderRequest,
   SubmitOrderResponse,
 } from '@shared/api.interface';
@@ -70,6 +72,20 @@ export const listMyOrders = async (): Promise<OrderListResponse> => request<Orde
   method: 'GET',
 });
 
+export const getMyOrder = async (orderId: string): Promise<OrderView> => request<OrderView>({
+  url: `/api/purchase/orders/${orderId}`,
+  method: 'GET',
+});
+
+export const updateShippingInfo = async (
+  orderId: string,
+  payload: ShippingInfoRequest,
+): Promise<OrderActionResponse> => request<OrderActionResponse>({
+  url: `/api/purchase/orders/${orderId}/shipping`,
+  method: 'PUT',
+  data: payload,
+});
+
 export const cancelMyOrder = async (
   orderId: string,
   idempotencyKey: string,
@@ -101,3 +117,18 @@ export const performOperationsAction = async (
   data: { action, idempotencyKey },
 });
 
+export const exportOperationsOrders = async (): Promise<void> => {
+  const workbook: Blob = await request<Blob>({
+    url: '/api/purchase/operations/orders/export',
+    method: 'GET',
+    responseType: 'blob',
+  });
+  const objectUrl: string = URL.createObjectURL(workbook);
+  const anchor: HTMLAnchorElement = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = `爱碧生供货订单-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
+};

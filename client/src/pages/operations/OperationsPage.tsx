@@ -4,7 +4,10 @@ import {
   Boxes,
   CheckCircle2,
   ClipboardCheck,
+  FileSpreadsheet,
+  MapPin,
   PackageCheck,
+  Phone,
   RefreshCw,
   RotateCcw,
   Truck,
@@ -20,6 +23,17 @@ import type {
   OrderView,
 } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@client/src/components/ui/alert-dialog';
 import { Badge } from '@client/src/components/ui/badge';
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
@@ -52,6 +66,7 @@ const OperationsPage = () => {
   const [inventory, setInventory] = useState<InventoryOverviewResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
+  const [exporting, setExporting] = useState<boolean>(false);
 
   const loadData = async (): Promise<void> => {
     try {
@@ -94,6 +109,18 @@ const OperationsPage = () => {
     }
   };
 
+  const exportOrders = async (): Promise<void> => {
+    try {
+      setExporting(true);
+      await purchase.exportOperationsOrders();
+      toast.success('供货订单 Excel 已导出');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   if (loading || !inventory) {
     return (
       <div className="space-y-5">
@@ -126,9 +153,14 @@ const OperationsPage = () => {
           <h1 className="brand-display mt-2 text-3xl font-semibold tracking-tight text-primary sm:text-4xl">爱碧生内购运营台</h1>
           <p className="mt-2 text-muted-foreground">{activeOrders} 笔处理中订单 · 所有库存变化均记录不可变流水</p>
         </div>
-        <Button className="rounded-full bg-white" type="button" variant="outline" onClick={() => void loadData()}>
-          <RefreshCw />刷新数据
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]" type="button" onClick={() => void exportOrders()} disabled={exporting}>
+            <FileSpreadsheet />{exporting ? '正在导出…' : '导出供货 Excel'}
+          </Button>
+          <Button className="rounded-full bg-white" type="button" variant="outline" onClick={() => void loadData()}>
+            <RefreshCw />刷新数据
+          </Button>
+        </div>
       </div>
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" data-ai-section-type="card-stat">
@@ -156,7 +188,7 @@ const OperationsPage = () => {
         <div className="space-y-4" data-ai-section-type="card-list">
           {orders.map((order: OrderView) => {
             const primaryAction: NextAction | null = nextAction(order.status);
-            const canCancel: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
+            const canCancel: boolean = order.status !== 'CANCELLED';
             return (
               <Card key={order.id} className="brand-page-card rounded-2xl">
                 <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
@@ -168,32 +200,57 @@ const OperationsPage = () => {
                   </div>
                   <Badge variant={order.status === 'CANCELLED' ? 'outline' : 'secondary'}>{statusText(order.status)}</Badge>
                 </CardHeader>
-                <CardContent className="flex flex-wrap items-center justify-between gap-4">
+                <CardContent className="space-y-4">
                   <div className="text-sm text-muted-foreground">
                     {order.items.map((item) => `${item.productName} × ${item.quantity}`).join('；')}
                     <span className="ml-3 font-semibold text-foreground">{money(order.payableAmountCents)}</span>
                   </div>
+                  {order.shippingInfo ? (
+                    <div className="flex flex-wrap gap-x-5 gap-y-2 rounded-xl bg-[#edf9f7] p-3 text-sm text-[#35536c]">
+                      <span className="font-medium text-primary">{order.shippingInfo.recipientName}</span>
+                      <span className="inline-flex items-center gap-1.5"><Phone className="size-4 text-[#0797a3]" />{order.shippingInfo.mobile}</span>
+                      <span className="inline-flex items-start gap-1.5"><MapPin className="mt-0.5 size-4 shrink-0 text-[#0797a3]" />{order.shippingInfo.province}{order.shippingInfo.city}{order.shippingInfo.district}{order.shippingInfo.addressDetail}</span>
+                    </div>
+                  ) : (
+                    <p className="rounded-xl bg-warning/10 p-3 text-sm font-medium text-warning">待员工登记收货信息，暂不能确认。</p>
+                  )}
+                  <div className="flex flex-wrap justify-end gap-2">
                   <div className="flex flex-wrap gap-2">
                     {canCancel && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={processingOrderId === order.id}
-                        onClick={() => void performAction(order.id, 'CANCEL')}
-                      >
-                        <RotateCcw />取消并回补
-                      </Button>
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button type="button" variant="outline" disabled={processingOrderId === order.id}>
+                            <RotateCcw />取消并恢复库存
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>确认由管理员取消该订单？</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              {order.status === 'COMPLETED'
+                                ? '该订单已经完成。取消后已售库存会恢复为可用库存，并记录 RESTORE 审计流水。'
+                                : '取消后本单全部预留库存会恢复为可用库存，并记录 RELEASE 审计流水。'}
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>暂不取消</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => void performAction(order.id, 'CANCEL')}>确认取消并恢复</AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
                     )}
                     {primaryAction && (
                       <Button
                         type="button"
-                        disabled={processingOrderId === order.id}
+                        disabled={processingOrderId === order.id
+                          || (primaryAction.action === 'CONFIRM' && !order.shippingInfo)}
                         onClick={() => void performAction(order.id, primaryAction.action)}
                       >
                         {primaryAction.action === 'COMPLETE' ? <PackageCheck /> : <Truck />}
                         {processingOrderId === order.id ? '处理中…' : primaryAction.label}
                       </Button>
                     )}
+                  </div>
                   </div>
                 </CardContent>
               </Card>

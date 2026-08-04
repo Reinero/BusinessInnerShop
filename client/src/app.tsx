@@ -7,6 +7,7 @@ import NotFound from './pages/NotFound/NotFound';
 import OperationsPage from './pages/operations/OperationsPage';
 import ProtectedOperationsRoute from './pages/operations/ProtectedOperationsRoute';
 import StorefrontPage from './pages/storefront/StorefrontPage';
+import ShippingPage from './pages/checkout/ShippingPage';
 
 const RoutesComponent = () => {
   return (
@@ -14,6 +15,7 @@ const RoutesComponent = () => {
       <Route element={<Layout />}>
         <Route index element={<StorefrontPage />} />
         <Route path="orders" element={<MyOrdersPage />} />
+        <Route path="orders/:id/shipping" element={<ShippingPage />} />
         <Route
           path="operations"
           element={(

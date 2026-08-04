@@ -8,6 +8,8 @@ import {
   Minus,
   Package,
   PackageCheck,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Search,
   ShieldCheck,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Truck,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type {
@@ -38,6 +41,7 @@ import { Image } from '@client/src/components/ui/image';
 const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
 
 const StorefrontPage = () => {
+  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<CatalogResponse | null>(null);
   const [cart, setCart] = useState<Record<string, number>>({});
   const [keyword, setKeyword] = useState<string>('');
@@ -45,6 +49,7 @@ const StorefrontPage = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+  const [cartExpanded, setCartExpanded] = useState<boolean>(true);
   const submitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -134,8 +139,7 @@ const StorefrontPage = () => {
       toast.success(`订单 ${result.order.orderNo} 已提交，库存已锁定`);
       setCart({});
       submitKeyRef.current = null;
-      const refreshed: CatalogResponse = await purchase.getCatalog();
-      setCatalog(refreshed);
+      navigate(`/orders/${result.order.id}/shipping`);
     } catch (submitError: unknown) {
       toast.error(submitError instanceof Error ? submitError.message : '提交失败，请重试');
     } finally {
@@ -227,9 +231,11 @@ const StorefrontPage = () => {
         </div>
       </div>
 
-      <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className={cartExpanded
+        ? 'grid gap-7 lg:grid-cols-[minmax(0,1fr)_360px]'
+        : 'grid gap-7 lg:grid-cols-[minmax(0,1fr)_88px]'}>
         <section className="space-y-5">
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-white/85 p-3 shadow-sm backdrop-blur">
+          <div className="sticky top-[104px] z-30 flex flex-wrap items-center gap-3 rounded-2xl border border-[#08a7b4]/20 bg-white/95 p-3 shadow-md shadow-primary/5 backdrop-blur-xl">
             <div className="relative min-w-64 flex-1">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -329,60 +335,112 @@ const StorefrontPage = () => {
           )}
         </section>
 
-        <aside className="xl:sticky xl:top-32 xl:self-start">
-          <Card className="brand-cart-card rounded-2xl">
-            <CardHeader className="bg-primary text-primary-foreground">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="brand-eyebrow text-[10px] text-white/60">YOUR SELECTION</p>
-                  <CardTitle className="mt-1.5 flex items-center gap-2 text-xl"><ShoppingCart className="text-[#5ee3df]" />内购清单</CardTitle>
+        <aside className="lg:sticky lg:top-[104px] lg:h-[calc(100vh-120px)] lg:self-start">
+          {cartExpanded ? (
+            <Card className="brand-cart-card flex max-h-[calc(100vh-120px)] flex-col overflow-hidden rounded-2xl">
+              <CardHeader className="shrink-0 bg-primary text-primary-foreground">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="brand-eyebrow text-[10px] text-white/60">YOUR SELECTION</p>
+                    <CardTitle className="mt-1.5 flex items-center gap-2 text-xl"><ShoppingCart className="text-[#5ee3df]" />内购清单</CardTitle>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge className="border-white/15 bg-white/10 text-white" variant="outline">{regularQty + sampleQty} 件</Badge>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      className="rounded-full text-white hover:bg-white/15 hover:text-white"
+                      onClick={() => setCartExpanded(false)}
+                      aria-label="收起内购清单"
+                      aria-expanded="true"
+                    >
+                      <PanelRightClose />
+                    </Button>
+                  </div>
                 </div>
-                <Badge className="border-white/15 bg-white/10 text-white" variant="outline">{regularQty + sampleQty} 件</Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-5 pt-6">
-              {cartProducts.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#08a7b4]/30 bg-secondary/45 p-6 text-center">
-                  <ShoppingCart className="mx-auto size-7 text-[#08a7b4]" />
-                  <p className="mt-3 text-sm font-medium text-primary">内购清单还是空的</p>
-                  <p className="mt-1 text-xs text-muted-foreground">选择商品与数量后，在这里提交订单</p>
-                </div>
-              ) : (
-                <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
-                  {cartProducts.map((product: ProductSummary) => (
-                    <div key={product.id} className="flex items-start justify-between gap-3 border-b border-border/70 pb-3 text-sm">
-                      <div className="min-w-0">
-                        <p className="line-clamp-2 font-medium">{product.name}</p>
-                        <p className="text-xs text-muted-foreground">{product.specification} × {cart[product.id]}</p>
-                      </div>
-                      <span className="shrink-0 font-medium">{money(product.priceCents * (cart[product.id] ?? 0))}</span>
+              </CardHeader>
+              <CardContent className="flex min-h-0 flex-1 flex-col p-0">
+                <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                  {cartProducts.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[#08a7b4]/30 bg-secondary/45 p-6 text-center">
+                      <ShoppingCart className="mx-auto size-7 text-[#08a7b4]" />
+                      <p className="mt-3 text-sm font-medium text-primary">内购清单还是空的</p>
+                      <p className="mt-1 text-xs text-muted-foreground">选择商品与数量后，在这里提交订单</p>
                     </div>
-                  ))}
+                  ) : (
+                    <div className="space-y-3">
+                      {cartProducts.map((product: ProductSummary) => (
+                        <div key={product.id} className="flex items-start justify-between gap-3 border-b border-border/70 pb-3 text-sm">
+                          <div className="min-w-0">
+                            <p className="line-clamp-2 font-medium">{product.name}</p>
+                            <p className="text-xs text-muted-foreground">{product.specification} × {cart[product.id]}</p>
+                          </div>
+                          <span className="shrink-0 font-medium">{money(product.priceCents * (cart[product.id] ?? 0))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
 
-              <div className="space-y-2.5 border-t border-border/70 pt-4 text-sm">
-                <div className="flex justify-between gap-3"><span className="text-muted-foreground">商品金额</span><span>{money(goodsAmount)}</span></div>
-                <div className="flex justify-between gap-3"><span className="text-muted-foreground">预估邮费</span><span>{money(shippingFee)}</span></div>
-                <div className="flex items-end justify-between gap-3 pt-1 text-base font-semibold"><span>应付合计</span><span className="brand-display text-2xl text-primary">{money(goodsAmount + shippingFee)}</span></div>
-              </div>
+                <div className="shrink-0 space-y-4 border-t border-border/70 bg-white/95 p-5 shadow-[0_-12px_30px_rgba(10,55,87,0.06)] backdrop-blur">
+                  <div className="space-y-2 text-sm">
+                    <div className="flex justify-between gap-3"><span className="text-muted-foreground">商品金额</span><span>{money(goodsAmount)}</span></div>
+                    <div className="flex justify-between gap-3"><span className="text-muted-foreground">预估邮费</span><span>{money(shippingFee)}</span></div>
+                    <div className="flex items-end justify-between gap-3 pt-1 text-base font-semibold"><span>应付合计</span><span className="brand-display text-2xl text-primary">{money(goodsAmount + shippingFee)}</span></div>
+                  </div>
 
-              {!meetsMinimum && cartProducts.length > 0 && (
-                <p className="text-sm text-warning">还需 {Math.max(settings.minimumRegularQty - regularQty, 0)} 件正装才可提交</p>
-              )}
+                  {!meetsMinimum && cartProducts.length > 0 && (
+                    <p className="text-sm text-warning">还需 {Math.max(settings.minimumRegularQty - regularQty, 0)} 件正装才可提交</p>
+                  )}
 
+                  <Button
+                    type="button"
+                    size="lg"
+                    className="w-full rounded-full bg-[#08a7b4] text-white shadow-lg shadow-[#08a7b4]/20 hover:bg-[#078e98]"
+                    disabled={!meetsMinimum || submitting}
+                    onClick={() => void handleSubmit()}
+                    data-ai-section-type="button"
+                  >
+                    {submitting ? '正在原子验库…' : <><Check />提交订单并填写收货信息</>}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <Card className="brand-cart-card flex items-center rounded-2xl px-2 py-4 lg:h-full lg:flex-col">
               <Button
                 type="button"
-                size="lg"
-                className="w-full rounded-full bg-[#08a7b4] text-white shadow-lg shadow-[#08a7b4]/20 hover:bg-[#078e98]"
-                disabled={!meetsMinimum || submitting}
-                onClick={() => void handleSubmit()}
-                data-ai-section-type="button"
+                size="icon"
+                variant="ghost"
+                className="rounded-full text-primary"
+                onClick={() => setCartExpanded(true)}
+                aria-label="展开内购清单"
+                aria-expanded="false"
               >
-                {submitting ? '正在原子验库…' : <><Check />提交订单并锁定库存</>}
+                <PanelRightOpen />
               </Button>
-            </CardContent>
-          </Card>
+              <div className="relative mt-2 flex size-12 items-center justify-center rounded-2xl bg-primary text-white">
+                <ShoppingCart />
+                <span className="absolute -right-2 -top-2 flex min-w-6 items-center justify-center rounded-full bg-[#08a7b4] px-1.5 text-xs font-semibold text-white">
+                  {regularQty + sampleQty}
+                </span>
+              </div>
+              <p className="mt-3 hidden text-center text-xs font-medium text-primary lg:block">内购<br />清单</p>
+              <div className="ml-auto lg:mb-1 lg:ml-0 lg:mt-auto">
+                <Button
+                  type="button"
+                  size="icon"
+                  className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]"
+                  disabled={!meetsMinimum || submitting}
+                  onClick={() => void handleSubmit()}
+                  aria-label="提交订单并填写收货信息"
+                >
+                  <Check />
+                </Button>
+              </div>
+            </Card>
+          )}
         </aside>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import * as XLSX from 'xlsx';
 
 import {
   BadRequestException,
@@ -12,7 +13,7 @@ import {
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { and, asc, count, desc, eq, min, sum } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, min, ne, sum } from 'drizzle-orm';
 
 import {
   ORDER_ACTIONS,
@@ -27,6 +28,7 @@ import {
   type OrderListResponse,
   type OrderStatus,
   type OrderView,
+  type ShippingInfoRequest,
   type SubmitOrderRequest,
   type SubmitOrderResponse,
 } from '@shared/api.interface';
@@ -203,6 +205,41 @@ export class PurchaseService {
     return { orders: await this.buildOrderViews(rows) };
   }
 
+  async getMyOrder(orderId: string, buyerId: string): Promise<OrderView> {
+    return this.getOrderView(orderId, buyerId);
+  }
+
+  async updateShippingInfo(
+    orderId: string,
+    buyerId: string,
+    input: ShippingInfoRequest,
+  ): Promise<OrderActionResponse> {
+    const shippingInfo: ShippingInfoRequest = this.normalizeShippingInfo(input);
+    const updatedRows: OrderRow[] = await this.db
+      .update(orders)
+      .set({
+        ...shippingInfo,
+        shippingInfoCompletedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(
+        eq(orders.id, orderId),
+        eq(orders.buyerId, buyerId),
+        inArray(orders.status, ['SUBMITTED', 'CONFIRMED']),
+      ))
+      .returning();
+    if (!updatedRows[0]) {
+      const ownedRows: OrderRow[] = await this.db
+        .select()
+        .from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.buyerId, buyerId)))
+        .limit(1);
+      if (!ownedRows[0]) throw new NotFoundException('订单不存在');
+      throw new ConflictException('订单已进入配货阶段，收货信息不能再修改');
+    }
+    return { order: await this.buildOrderView(updatedRows[0]) };
+  }
+
   async cancelMyOrder(
     orderId: string,
     buyerId: string,
@@ -308,6 +345,51 @@ export class PurchaseService {
     };
   }
 
+  async exportOperationsOrders(): Promise<Buffer> {
+    const rows: OrderRow[] = await this.db
+      .select()
+      .from(orders)
+      .where(ne(orders.status, 'CANCELLED'))
+      .orderBy(asc(orders.createdAt), asc(orders.id))
+      .limit(5000);
+    const orderViews: OrderView[] = await this.buildOrderViews(rows);
+    const exportRows: Record<string, string | number>[] = orderViews.flatMap((order: OrderView) => (
+      order.items.map((item: OrderItemView) => ({
+        订单号: order.orderNo,
+        订单状态: this.orderStatusLabel(order.status),
+        下单时间: order.createdAt.replace('T', ' ').slice(0, 19),
+        员工姓名: order.buyerName,
+        收货人: order.shippingInfo?.recipientName ?? '待登记',
+        手机号码: order.shippingInfo?.mobile ?? '',
+        省份: order.shippingInfo?.province ?? '',
+        城市: order.shippingInfo?.city ?? '',
+        区县: order.shippingInfo?.district ?? '',
+        详细地址: order.shippingInfo?.addressDetail ?? '',
+        商品编码: item.skuCode,
+        商品名称: item.productName,
+        规格: item.specification,
+        类别: item.category,
+        数量: item.quantity,
+        单价: item.unitPriceCents / 100,
+        商品小计: item.subtotalCents / 100,
+        订单邮费: order.shippingFeeCents / 100,
+        订单应付金额: order.payableAmountCents / 100,
+      }))
+    ));
+    const worksheet: XLSX.WorkSheet = XLSX.utils.json_to_sheet(exportRows.length > 0
+      ? exportRows
+      : [{ 提示: '当前没有可供货的未取消订单' }]);
+    worksheet['!cols'] = [
+      { wch: 28 }, { wch: 12 }, { wch: 20 }, { wch: 12 }, { wch: 12 },
+      { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 36 },
+      { wch: 18 }, { wch: 42 }, { wch: 18 }, { wch: 10 }, { wch: 8 },
+      { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 14 },
+    ];
+    const workbook: XLSX.WorkBook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, '供货订单');
+    return Buffer.from(XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }));
+  }
+
   private normalizeItems(itemsInput: CartItemInput[]): CartItemInput[] {
     if (!Array.isArray(itemsInput) || itemsInput.length === 0 || itemsInput.length > 50) {
       throw new BadRequestException('购物车需包含 1 至 50 个商品');
@@ -328,6 +410,42 @@ export class PurchaseService {
     }
     return items.sort((left: CartItemInput, right: CartItemInput) =>
       left.productId.localeCompare(right.productId));
+  }
+
+  private normalizeShippingInfo(input: ShippingInfoRequest): ShippingInfoRequest {
+    const normalized: ShippingInfoRequest = {
+      recipientName: String(input?.recipientName ?? '').trim(),
+      mobile: String(input?.mobile ?? '').replace(/\s+/gu, ''),
+      province: String(input?.province ?? '').trim().replace(/^广东$/u, '广东省'),
+      city: String(input?.city ?? '').trim(),
+      district: String(input?.district ?? '').trim(),
+      addressDetail: String(input?.addressDetail ?? '').trim(),
+    };
+    if (normalized.recipientName.length < 2 || normalized.recipientName.length > 30) {
+      throw new BadRequestException('请填写 2 至 30 个字符的收货人姓名');
+    }
+    if (!/^1[3-9]\d{9}$/u.test(normalized.mobile)) {
+      throw new BadRequestException('请填写有效的中国大陆手机号码');
+    }
+    if (normalized.province !== '广东省') {
+      throw new BadRequestException('当前内购仅支持广东省内配送');
+    }
+    if (!normalized.city || normalized.city.length > 30
+      || !normalized.district || normalized.district.length > 30) {
+      throw new BadRequestException('请完整填写城市和区县');
+    }
+    if (normalized.addressDetail.length < 5 || normalized.addressDetail.length > 200) {
+      throw new BadRequestException('详细地址需填写 5 至 200 个字符');
+    }
+    return normalized;
+  }
+
+  private orderStatusLabel(status: OrderStatus): string {
+    if (status === 'SUBMITTED') return '待确认';
+    if (status === 'CONFIRMED') return '待配货';
+    if (status === 'FULFILLING') return '配货中';
+    if (status === 'COMPLETED') return '已完成';
+    return '已取消';
   }
 
   private validateIdempotencyKey(value: string): string {
@@ -417,6 +535,23 @@ export class PurchaseService {
       payableAmountCents: row.payableAmountCents,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      shippingInfo: row.shippingInfoCompletedAt
+        && row.recipientName
+        && row.mobile
+        && row.province
+        && row.city
+        && row.district
+        && row.addressDetail
+        ? {
+            recipientName: row.recipientName,
+            mobile: row.mobile,
+            province: row.province,
+            city: row.city,
+            district: row.district,
+            addressDetail: row.addressDetail,
+            completedAt: row.shippingInfoCompletedAt.toISOString(),
+          }
+        : null,
       items,
     };
   }
@@ -436,6 +571,9 @@ export class PurchaseService {
     }
     if (message.includes('INVALID_ORDER_TRANSITION')) {
       throw new ConflictException('订单当前状态不允许此操作');
+    }
+    if (message.includes('SHIPPING_INFO_REQUIRED')) {
+      throw new ConflictException('订单尚未登记收货信息，不能确认');
     }
     if (message.includes('ORDER_ACCESS_DENIED')) {
       throw new NotFoundException('订单不存在');
