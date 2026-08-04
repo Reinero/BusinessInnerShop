@@ -110,6 +110,7 @@ export class PurchaseService {
       adminBroadScope: Boolean(
         adminResponse.members.allEmployees
         || adminResponse.members.public
+        || adminResponse.members.presetGroup?.isContainsAdmin
         || (adminResponse.members.departmentList?.length ?? 0) > 0
         || (adminResponse.members.groupChatList?.length ?? 0) > 0,
       ),
