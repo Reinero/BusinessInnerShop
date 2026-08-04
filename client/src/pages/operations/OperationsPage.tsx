@@ -17,6 +17,7 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurrentUserProfile';
 
 import type {
   InventoryOverviewItem,
@@ -69,6 +70,7 @@ const nextAction = (status: OrderStatus): NextAction | null => {
 };
 
 const OperationsPage = () => {
+  const currentUser = useCurrentUserProfile();
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [inventory, setInventory] = useState<InventoryOverviewResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -256,16 +258,16 @@ const OperationsPage = () => {
               {admins.map((admin) => (
                 <div key={admin.userId} className="flex items-center gap-3 rounded-xl border bg-white p-3">
                   <Avatar className="size-10">
-                    <AvatarImage src={admin.avatar ?? undefined} alt={admin.name} />
-                    <AvatarFallback>{admin.name.slice(0, 1)}</AvatarFallback>
+                    <AvatarImage src={(admin.userId === currentUser.user_id ? currentUser.avatar : admin.avatar) ?? undefined} alt={admin.userId === currentUser.user_id ? currentUser.name ?? admin.name : admin.name} />
+                    <AvatarFallback>{(admin.userId === currentUser.user_id ? currentUser.name ?? admin.name : admin.name).slice(0, 1)}</AvatarFallback>
                   </Avatar>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{admin.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{admin.email ?? '妙搭员工账号'}</p>
+                    <p className="truncate font-medium">{admin.userId === currentUser.user_id ? currentUser.name ?? admin.name : admin.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{admin.userId === currentUser.user_id ? '当前管理员' : admin.email ?? '妙搭员工账号'}</p>
                   </div>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button type="button" size="icon" variant="ghost" aria-label={`移除管理员 ${admin.name}`} disabled={Boolean(updatingAdminId)}>
+                      <Button type="button" size="icon" variant="ghost" aria-label={`移除管理员 ${admin.name}`} disabled={Boolean(updatingAdminId) || admin.userId === currentUser.user_id}>
                         <UserMinus className="size-4" />
                       </Button>
                     </AlertDialogTrigger>
