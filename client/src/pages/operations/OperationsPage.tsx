@@ -120,13 +120,13 @@ const OperationsPage = () => {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 rounded-[1.75rem] border border-[#08a7b4]/15 bg-gradient-to-r from-[#edf9f7] via-white to-[#f5fafb] p-6 shadow-sm lg:p-8">
         <div>
-          <p className="text-sm font-medium text-primary">库存与履约</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">内购运营台</h1>
+          <p className="brand-eyebrow text-[11px] font-semibold text-[#0797a3]">INVENTORY & FULFILLMENT</p>
+          <h1 className="brand-display mt-2 text-3xl font-semibold tracking-tight text-primary sm:text-4xl">爱碧生内购运营台</h1>
           <p className="mt-2 text-muted-foreground">{activeOrders} 笔处理中订单 · 所有库存变化均记录不可变流水</p>
         </div>
-        <Button type="button" variant="outline" onClick={() => void loadData()}>
+        <Button className="rounded-full bg-white" type="button" variant="outline" onClick={() => void loadData()}>
           <RefreshCw />刷新数据
         </Button>
       </div>
@@ -135,13 +135,13 @@ const OperationsPage = () => {
         {stats.map((stat) => {
           const Icon = stat.icon;
           return (
-            <Card key={stat.label}>
+            <Card key={stat.label} className="brand-stat-card rounded-2xl">
               <CardContent className="flex items-center justify-between gap-4 pt-6">
                 <div>
                   <p className="text-sm text-muted-foreground">{stat.label}</p>
                   <p className="mt-2 text-3xl font-semibold">{stat.value.toLocaleString()}</p>
                 </div>
-                <span className="flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon /></span>
+                <span className="flex size-12 items-center justify-center rounded-2xl bg-white text-[#0797a3] shadow-sm"><Icon /></span>
               </CardContent>
             </Card>
           );
@@ -150,7 +150,7 @@ const OperationsPage = () => {
 
       <section className="space-y-4">
         <div>
-          <h2 className="text-xl font-semibold">订单履约</h2>
+          <h2 className="brand-display text-2xl font-semibold text-primary">订单履约</h2>
           <p className="mt-1 text-sm text-muted-foreground">确认 → 配货 → 完成；完成时预留库存转为已售。</p>
         </div>
         <div className="space-y-4" data-ai-section-type="card-list">
@@ -158,7 +158,7 @@ const OperationsPage = () => {
             const primaryAction: NextAction | null = nextAction(order.status);
             const canCancel: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
             return (
-              <Card key={order.id}>
+              <Card key={order.id} className="brand-page-card rounded-2xl">
                 <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
                   <div>
                     <CardTitle className="text-lg">{order.orderNo}</CardTitle>
@@ -204,12 +204,12 @@ const OperationsPage = () => {
 
       <section className="space-y-4">
         <div>
-          <h2 className="text-xl font-semibold">低库存提醒</h2>
+          <h2 className="brand-display text-2xl font-semibold text-primary">低库存提醒</h2>
           <p className="mt-1 text-sm text-muted-foreground">可用库存不高于 10 件的商品，按库存从低到高排列。</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-ai-section-type="card-list">
           {lowStockItems.map((item: InventoryOverviewItem) => (
-            <Card key={item.id}>
+            <Card key={item.id} className="brand-page-card rounded-2xl">
               <CardContent className="flex items-start justify-between gap-4 pt-6">
                 <div className="min-w-0">
                   <p className="line-clamp-2 font-medium">{item.name}</p>

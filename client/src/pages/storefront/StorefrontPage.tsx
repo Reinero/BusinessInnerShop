@@ -2,12 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Check,
+  FlaskConical,
+  Leaf,
+  LockKeyhole,
   Minus,
+  Package,
   PackageCheck,
   Plus,
   Search,
   ShieldCheck,
   ShoppingCart,
+  Sparkles,
   Truck,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -19,6 +24,7 @@ import type {
   SubmitOrderRequest,
 } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
+import heroImage from '@client/src/assets/brand/hero-botanical-science.webp';
 import { Alert, AlertDescription, AlertTitle } from '@client/src/components/ui/alert';
 import { Badge } from '@client/src/components/ui/badge';
 import { Button } from '@client/src/components/ui/button';
@@ -158,43 +164,77 @@ const StorefrontPage = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <section className="overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/15 via-background to-background p-6 lg:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-6">
-          <div className="max-w-2xl space-y-3">
-            <Badge variant="secondary">仅限员工 · 实时库存</Badge>
-            <h1 className="text-3xl font-semibold tracking-tight lg:text-4xl">低价员工内购</h1>
-            <p className="leading-7 text-muted-foreground">
-              登录身份自动识别。选好商品与数量后提交，系统会在数据库原子校验库存并按临期优先锁定批次。
-            </p>
+    <div className="space-y-7 lg:space-y-9">
+      <section className="brand-hero p-6 sm:p-8 lg:p-12">
+        <img className="brand-hero-media" src={heroImage} alt="" aria-hidden="true" />
+        <div className="brand-hero-overlay" aria-hidden="true" />
+        <div className="relative z-10 flex min-h-[274px] max-w-[650px] flex-col justify-center">
+          <div className="brand-eyebrow mb-5 inline-flex w-fit items-center gap-2 rounded-full border border-[#08a7b4]/20 bg-white/80 px-4 py-2 text-[11px] font-semibold text-[#087f8b] shadow-sm backdrop-blur">
+            <Sparkles className="size-3.5" /> EMPLOYEE PRIVATE SALE
           </div>
-          <div className="grid min-w-64 gap-2 text-sm">
-            <div className="flex items-center gap-2"><ShieldCheck className="text-primary" />整单验库，不拆单超卖</div>
-            <div className="flex items-center gap-2"><PackageCheck className="text-primary" />取消一次性回补库存</div>
-            <div className="flex items-center gap-2"><Truck className="text-primary" />配送范围：{settings.shippingRegion}</div>
+          <p className="mb-2 text-sm font-medium tracking-[0.18em] text-[#078c96]">科学护肤 · 天然植萃 · 员工臻享</p>
+          <h1 className="brand-display text-4xl font-semibold leading-tight tracking-tight text-primary sm:text-5xl lg:text-[3.7rem]">
+            爱碧生员工臻选
+          </h1>
+          <p className="mt-4 max-w-xl text-base leading-7 text-[#35536c] sm:text-lg">
+            把专业院线护理带回日常。登录身份自动识别，挑选心仪好物，系统在提交瞬间完成整单验库与库存锁定。
+          </p>
+          <div className="mt-7 flex flex-wrap gap-3">
+            <a href="#brand-products" className="inline-flex h-11 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-white shadow-lg shadow-[#103f70]/15 transition hover:-translate-y-0.5 hover:bg-[#092f57]">
+              开始选购
+            </a>
+            <span className="inline-flex h-11 items-center gap-2 rounded-full border border-white/70 bg-white/72 px-5 text-sm font-medium text-primary shadow-sm backdrop-blur">
+              <LockKeyhole className="size-4 text-[#08a7b4]" />员工身份专享
+            </span>
+          </div>
+        </div>
+        <div className="relative z-10 mt-7 grid gap-3 sm:grid-cols-3 lg:max-w-[780px]">
+          <div className="brand-promise flex items-center gap-3 rounded-2xl p-3.5 text-sm text-primary">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#e1f6f3] text-[#0797a3]"><ShieldCheck className="size-5" /></span>
+            <span><strong className="block font-semibold">整单原子验库</strong><span className="text-xs text-muted-foreground">并发下单不超卖</span></span>
+          </div>
+          <div className="brand-promise flex items-center gap-3 rounded-2xl p-3.5 text-sm text-primary">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#e1f6f3] text-[#0797a3]"><PackageCheck className="size-5" /></span>
+            <span><strong className="block font-semibold">FEFO 批次优先</strong><span className="text-xs text-muted-foreground">临近效期先出库</span></span>
+          </div>
+          <div className="brand-promise flex items-center gap-3 rounded-2xl p-3.5 text-sm text-primary">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#e1f6f3] text-[#0797a3]"><Truck className="size-5" /></span>
+            <span><strong className="block font-semibold">省内安心配送</strong><span className="text-xs text-muted-foreground">配送范围：{settings.shippingRegion}</span></span>
           </div>
         </div>
       </section>
 
-      <Alert variant="warning">
-        <Truck className="size-4" />
-        <AlertTitle>邮费规则</AlertTitle>
+      <Alert className="brand-rule-strip rounded-2xl px-5 py-4">
+        <Truck className="size-4 text-[#0797a3]" />
+        <AlertTitle className="text-primary">员工内购配送规则</AlertTitle>
         <AlertDescription>
           每单至少 {settings.minimumRegularQty} 件正装；基础邮费 {money(settings.baseShippingFeeCents)}，
           超出部分每件正装 {money(settings.extraRegularFeeCents)}，小样每件 {money(settings.sampleFeeCents)}。
         </AlertDescription>
       </Alert>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div id="brand-products" className="flex flex-wrap items-end justify-between gap-4 scroll-mt-32">
+        <div className="brand-section-title">
+          <p className="brand-eyebrow text-[11px] font-semibold text-[#0797a3]">INNER BEAUTY PICKS</p>
+          <h2 className="brand-display mt-1 text-3xl font-semibold text-primary sm:text-4xl">员工内购精选</h2>
+          <p className="mt-2 text-sm text-muted-foreground">共 {catalog.products.length} 款商品，库存与批次信息实时更新</p>
+        </div>
+        <div className="hidden items-center gap-5 text-xs text-muted-foreground md:flex">
+          <span className="inline-flex items-center gap-1.5"><Leaf className="size-4 text-[#08a7b4]" />天然护理理念</span>
+          <span className="inline-flex items-center gap-1.5"><FlaskConical className="size-4 text-[#08a7b4]" />科学配方精神</span>
+        </div>
+      </div>
+
+      <div className="grid gap-7 xl:grid-cols-[minmax(0,1fr)_380px]">
         <section className="space-y-5">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-border/70 bg-white/85 p-3 shadow-sm backdrop-blur">
             <div className="relative min-w-64 flex-1">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="搜索商品名称、编码或规格"
-                className="pl-9"
+                className="h-11 rounded-xl border-0 bg-muted/55 pl-9 shadow-none focus-visible:ring-[#08a7b4]"
               />
             </div>
             <div className="flex flex-wrap gap-2">
@@ -203,6 +243,7 @@ const StorefrontPage = () => {
                   key={item}
                   type="button"
                   size="sm"
+                  className="rounded-full px-4"
                   variant={category === item ? 'default' : 'outline'}
                   onClick={() => setCategory(item)}
                 >
@@ -226,44 +267,51 @@ const StorefrontPage = () => {
                 const quantity: number = cart[product.id] ?? 0;
                 const soldOut: boolean = product.availableQty <= 0;
                 return (
-                  <Card key={product.id} className="flex min-h-64 flex-col overflow-hidden">
-                    <CardHeader className="gap-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-lg font-semibold text-primary">
-                          {product.category.slice(0, 1)}
-                        </div>
-                        <Badge variant={product.isSample ? 'secondary' : 'outline'}>{product.category}</Badge>
+                  <Card key={product.id} className="brand-product-card flex min-h-[360px] flex-col overflow-hidden rounded-2xl">
+                    <div className="brand-product-visual flex items-start justify-between gap-3 p-5">
+                      <div className="relative z-10">
+                        <span className="brand-eyebrow text-[10px] font-semibold text-[#078c96]">
+                          {product.isSample ? 'DISCOVERY SIZE' : 'FULL SIZE'}
+                        </span>
+                        <span className="mt-3 flex size-12 items-center justify-center rounded-2xl border border-white/80 bg-white/72 text-primary shadow-sm backdrop-blur">
+                          <Package className="size-5" />
+                        </span>
                       </div>
-                      <CardTitle className="line-clamp-2 text-base leading-6">{product.name}</CardTitle>
-                      <p className="text-xs text-muted-foreground">{product.skuCode} · {product.specification}</p>
+                      <Badge className="relative z-10 border-white/70 bg-white/78 text-primary shadow-sm" variant="outline">{product.category}</Badge>
+                    </div>
+                    <CardHeader className="gap-2.5 pb-3">
+                      <CardTitle className="line-clamp-2 min-h-12 text-[15px] leading-6 text-primary">{product.name}</CardTitle>
+                      <p className="text-xs tracking-wide text-muted-foreground">{product.skuCode} · {product.specification || '规格详见包装'}</p>
                     </CardHeader>
                     <CardContent className="mt-auto space-y-4">
                       <div className="flex items-end justify-between gap-3">
-                        <span className="text-2xl font-semibold text-primary">{money(product.priceCents)}</span>
-                        <span className={soldOut ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
+                        <span className="brand-display text-3xl font-semibold text-primary">{money(product.priceCents)}</span>
+                        <span className={soldOut ? 'text-xs font-medium text-destructive' : 'rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-[#087f8b]'}>
                           {soldOut ? '已售罄' : `可购 ${product.availableQty}`}
                         </span>
                       </div>
                       {product.nearestExpiryDate && (
-                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <p className="flex items-center gap-1.5 rounded-lg bg-muted/55 px-2.5 py-2 text-xs text-muted-foreground">
                           <CalendarClock className="size-3.5" />最近效期 {product.nearestExpiryDate}
                         </p>
                       )}
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-3 border-t border-border/70 pt-4">
                         <Button
                           type="button"
                           size="icon"
                           variant="outline"
+                          className="rounded-full"
                           disabled={quantity === 0}
                           onClick={() => updateQuantity(product, -1)}
                           aria-label={`减少 ${product.name}`}
                         >
                           <Minus />
                         </Button>
-                        <span className="min-w-10 text-center text-lg font-semibold">{quantity}</span>
+                        <span className="min-w-10 text-center text-lg font-semibold text-primary">{quantity}</span>
                         <Button
                           type="button"
                           size="icon"
+                          className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]"
                           disabled={soldOut || quantity >= product.availableQty}
                           onClick={() => updateQuantity(product, 1)}
                           aria-label={`增加 ${product.name}`}
@@ -279,21 +327,28 @@ const StorefrontPage = () => {
           )}
         </section>
 
-        <aside className="xl:sticky xl:top-28 xl:self-start">
-          <Card>
-            <CardHeader>
+        <aside className="xl:sticky xl:top-32 xl:self-start">
+          <Card className="brand-cart-card rounded-2xl">
+            <CardHeader className="bg-primary text-primary-foreground">
               <div className="flex items-center justify-between gap-3">
-                <CardTitle className="flex items-center gap-2 text-xl"><ShoppingCart />购物车</CardTitle>
-                <Badge variant="secondary">{regularQty + sampleQty} 件</Badge>
+                <div>
+                  <p className="brand-eyebrow text-[10px] text-white/60">YOUR SELECTION</p>
+                  <CardTitle className="mt-1.5 flex items-center gap-2 text-xl"><ShoppingCart className="text-[#5ee3df]" />内购清单</CardTitle>
+                </div>
+                <Badge className="border-white/15 bg-white/10 text-white" variant="outline">{regularQty + sampleQty} 件</Badge>
               </div>
             </CardHeader>
-            <CardContent className="space-y-5">
+            <CardContent className="space-y-5 pt-6">
               {cartProducts.length === 0 ? (
-                <p className="rounded-xl bg-muted p-5 text-center text-sm text-muted-foreground">请选择商品和购买数量</p>
+                <div className="rounded-2xl border border-dashed border-[#08a7b4]/30 bg-secondary/45 p-6 text-center">
+                  <ShoppingCart className="mx-auto size-7 text-[#08a7b4]" />
+                  <p className="mt-3 text-sm font-medium text-primary">内购清单还是空的</p>
+                  <p className="mt-1 text-xs text-muted-foreground">选择商品与数量后，在这里提交订单</p>
+                </div>
               ) : (
                 <div className="max-h-72 space-y-3 overflow-y-auto pr-1">
                   {cartProducts.map((product: ProductSummary) => (
-                    <div key={product.id} className="flex items-start justify-between gap-3 border-b pb-3 text-sm">
+                    <div key={product.id} className="flex items-start justify-between gap-3 border-b border-border/70 pb-3 text-sm">
                       <div className="min-w-0">
                         <p className="line-clamp-2 font-medium">{product.name}</p>
                         <p className="text-xs text-muted-foreground">{product.specification} × {cart[product.id]}</p>
@@ -304,10 +359,10 @@ const StorefrontPage = () => {
                 </div>
               )}
 
-              <div className="space-y-2 border-t pt-4 text-sm">
+              <div className="space-y-2.5 border-t border-border/70 pt-4 text-sm">
                 <div className="flex justify-between gap-3"><span className="text-muted-foreground">商品金额</span><span>{money(goodsAmount)}</span></div>
                 <div className="flex justify-between gap-3"><span className="text-muted-foreground">预估邮费</span><span>{money(shippingFee)}</span></div>
-                <div className="flex justify-between gap-3 text-base font-semibold"><span>应付合计</span><span className="text-primary">{money(goodsAmount + shippingFee)}</span></div>
+                <div className="flex items-end justify-between gap-3 pt-1 text-base font-semibold"><span>应付合计</span><span className="brand-display text-2xl text-primary">{money(goodsAmount + shippingFee)}</span></div>
               </div>
 
               {!meetsMinimum && cartProducts.length > 0 && (
@@ -317,7 +372,7 @@ const StorefrontPage = () => {
               <Button
                 type="button"
                 size="lg"
-                className="w-full"
+                className="w-full rounded-full bg-[#08a7b4] text-white shadow-lg shadow-[#08a7b4]/20 hover:bg-[#078e98]"
                 disabled={!meetsMinimum || submitting}
                 onClick={() => void handleSubmit()}
                 data-ai-section-type="button"
