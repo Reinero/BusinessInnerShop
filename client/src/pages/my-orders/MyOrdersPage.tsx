@@ -76,14 +76,14 @@ const MyOrdersPage = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-7">
+      <div className="flex flex-wrap items-end justify-between gap-4 rounded-[1.75rem] border border-[#08a7b4]/15 bg-gradient-to-r from-[#edf9f7] via-white to-[#f5fafb] p-6 shadow-sm lg:p-8">
         <div>
-          <p className="text-sm font-medium text-primary">订单中心</p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight">我的订单</h1>
-          <p className="mt-2 text-muted-foreground">仅展示当前登录员工提交的订单。</p>
+          <p className="brand-eyebrow text-[11px] font-semibold text-[#0797a3]">MY ORDERS</p>
+          <h1 className="brand-display mt-2 text-3xl font-semibold tracking-tight text-primary sm:text-4xl">我的内购订单</h1>
+          <p className="mt-2 text-muted-foreground">仅展示当前登录员工提交的订单，个人购买记录彼此隔离。</p>
         </div>
-        <Button type="button" variant="outline" onClick={() => void loadOrders()} disabled={loading}>
+        <Button className="rounded-full bg-white" type="button" variant="outline" onClick={() => void loadOrders()} disabled={loading}>
           <RefreshCw className={loading ? 'animate-spin' : ''} />刷新
         </Button>
       </div>
@@ -107,7 +107,7 @@ const MyOrdersPage = () => {
           {orders.map((order: OrderView) => {
             const canCancel: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
             return (
-              <Card key={order.id}>
+              <Card key={order.id} className="brand-page-card overflow-hidden rounded-2xl">
                 <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
                   <div>
                     <CardTitle className="text-lg">订单 {order.orderNo}</CardTitle>
@@ -120,7 +120,7 @@ const MyOrdersPage = () => {
                 <CardContent className="space-y-5">
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {order.items.map((item) => (
-                      <div key={item.id} className="rounded-lg border bg-muted/30 p-3">
+                      <div key={item.id} className="rounded-xl border border-border/70 bg-gradient-to-br from-muted/45 to-white p-3.5">
                         <p className="line-clamp-2 text-sm font-medium">{item.productName}</p>
                         <p className="mt-1 text-xs text-muted-foreground">{item.specification} · {item.skuCode}</p>
                         <p className="mt-2 text-sm">{money(item.unitPriceCents)} × {item.quantity}</p>
