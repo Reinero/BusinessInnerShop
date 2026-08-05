@@ -345,8 +345,10 @@ const ShippingPage = () => {
         <Card className="brand-page-card h-fit rounded-2xl lg:sticky lg:top-32">
           <CardHeader><CardTitle className="text-lg">订单摘要</CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            <PaymentQrCard amountCents={order.payableAmountCents} />
-            <div className="rounded-xl border border-[#08a7b4]/20 bg-[#edf9f7]/60 p-3">
+            {canEdit && (
+              <>
+                <PaymentQrCard amountCents={order.payableAmountCents} />
+                <div className="rounded-xl border border-[#08a7b4]/20 bg-[#edf9f7]/60 p-3">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-primary"><span className="text-destructive">*</span> 付款截图</p>
                 {paymentFile && (
@@ -375,7 +377,9 @@ const ShippingPage = () => {
                 </label>
               )}
               <p className="mt-2 text-xs leading-5 text-muted-foreground">付款后上传凭证，再提交收货信息；两项都完成后订单才进入确认流程。</p>
-            </div>
+                </div>
+              </>
+            )}
             {order.items.map((item) => (
               <div key={item.id} className="border-b pb-3 text-sm last:border-0">
                 <p className="line-clamp-2 font-medium">{item.productName}</p>
