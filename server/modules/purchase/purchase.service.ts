@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as XLSX from 'xlsx';
 
 import {
@@ -15,16 +15,21 @@ import {
 import {
   AuthorizationSDK,
   DRIZZLE_DATABASE,
+  FileService as MiaodaFileService,
   type PostgresJsDatabase,
+  type SearchUserEntity,
   type UserSimpleDTO,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { and, asc, count, desc, eq, inArray, isNull, lte, min, ne, sql, sum } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, lte, max, min, ne, sql, sum } from 'drizzle-orm';
 
 import {
   ORDER_ACTIONS,
   ORDER_STATUSES,
   type CartItemInput,
   type CatalogResponse,
+  type AddOperationsAdminRequest,
+  type AddOrderAttachmentRequest,
+  type CommitSupplyImportRequest,
   type InventoryOverviewItem,
   type InventoryOverviewResponse,
   type OperationsAdminListResponse,
@@ -36,19 +41,32 @@ import {
   type OrderListResponse,
   type OrderStatus,
   type OrderView,
+  type OperationsBaseSyncView,
+  type ProductMutationRequest,
   type ShippingInfoRequest,
+  type ShippingAddressListResponse,
+  type SupplyImportAction,
+  type SupplyImportCommitResponse,
+  type SupplyImportPreviewResponse,
+  type SupplyImportResolution,
+  type SupplyImportRow,
   type SubmitOrderRequest,
   type SubmitOrderResponse,
 } from '@shared/api.interface';
 import {
+  adminProfiles,
   inventoryBatches,
+  orderAttachments,
   orderActionCommands,
   orderItems,
   orders,
   orderSubmitCommands,
   products,
   purchaseSettings,
+  supplyImportEvents,
+  userShippingAddresses,
 } from '@server/database/schema';
+import { FeishuBaseSyncService } from './feishu-base-sync.service';
 
 type OrderRow = typeof orders.$inferSelect;
 type OrderItemRow = typeof orderItems.$inferSelect;
@@ -57,6 +75,8 @@ type PurchaseSettingsRow = typeof purchaseSettings.$inferSelect;
 interface CatalogAggregateRow {
   id: string;
   skuCode: string;
+  barcode: string | null;
+  styleCode: string | null;
   name: string;
   specification: string;
   category: string;
@@ -65,6 +85,14 @@ interface CatalogAggregateRow {
   availableQty: string | null;
   nearestExpiryDate: string | null;
   batchCount: number;
+  isActive: boolean;
+}
+
+export interface UploadedSpreadsheet {
+  buffer: Buffer;
+  originalname: string;
+  mimetype: string;
+  size: number;
 }
 
 interface InventoryAggregateRow extends CatalogAggregateRow {
@@ -82,6 +110,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     @Inject(DRIZZLE_DATABASE)
     private readonly db: PostgresJsDatabase,
     private readonly authorizationSDK: AuthorizationSDK,
+    private readonly fileService: MiaodaFileService,
+    private readonly baseSyncService: FeishuBaseSyncService,
   ) {}
 
   onModuleInit(): void {
@@ -116,6 +146,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
           true,
           `shipping-expiry-${order.id}`,
         )));
+      if (expiredRows.length > 0) await this.syncInventoryToBase();
     } catch (error: unknown) {
       this.logger.error(
         '清理超时未填写收货信息订单失败',
@@ -131,12 +162,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       pageSize: 200,
     });
     return {
-      admins: (response.members.userList ?? []).map((user: UserSimpleDTO) => ({
-        userId: user.userID ?? user.miaodaUserID ?? '',
-        name: this.resolveI18nName(user.name),
-        avatar: user.avatar ?? null,
-        email: user.email ?? null,
-      })).filter((user) => Boolean(user.userId)),
+      admins: await this.mapRoleUsers(response.members.userList ?? []),
       total: response.total,
     };
   }
@@ -148,8 +174,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       this.authorizationSDK.members.list('purchase_ops_admin', { page: 1, pageSize: 200 }),
     ]);
     return {
-      employees: this.mapRoleUsers(employeeResponse.members.userList ?? []),
-      admins: this.mapRoleUsers(adminResponse.members.userList ?? []),
+      employees: await this.mapRoleUsers(employeeResponse.members.userList ?? []),
+      admins: await this.mapRoleUsers(adminResponse.members.userList ?? []),
       adminBroadScope: Boolean(
         adminResponse.members.allEmployees
         || adminResponse.members.public
@@ -213,21 +239,65 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private mapRoleUsers(users: UserSimpleDTO[]): OperationsAdminView[] {
-    return users.map((user: UserSimpleDTO) => ({
+  private async mapRoleUsers(users: UserSimpleDTO[]): Promise<OperationsAdminView[]> {
+    const mapped: OperationsAdminView[] = users.map((user: UserSimpleDTO) => ({
       userId: user.userID ?? user.miaodaUserID ?? '',
       name: this.resolveI18nName(user.name),
       avatar: user.avatar ?? null,
       email: user.email ?? null,
     })).filter((user: OperationsAdminView) => Boolean(user.userId));
+    if (mapped.length === 0) return mapped;
+    const profiles = await this.db
+      .select()
+      .from(adminProfiles)
+      .where(inArray(adminProfiles.userId, mapped.map((user) => user.userId)));
+    const profileMap = new Map(profiles.map((profile) => [profile.userId, profile]));
+    return mapped.map((user) => {
+      const profile = profileMap.get(user.userId);
+      return {
+        ...user,
+        name: user.name === '未命名员工' ? profile?.name ?? user.name : user.name,
+        avatar: user.avatar ?? profile?.avatar ?? null,
+        email: user.email ?? profile?.email ?? null,
+      };
+    });
   }
 
-  async addOperationsAdmin(userIdInput: string): Promise<OperationsAdminListResponse> {
-    const userId = String(userIdInput ?? '').trim();
+  async addOperationsAdmin(input: AddOperationsAdminRequest): Promise<OperationsAdminListResponse> {
+    const userId = String(input.userId ?? '').trim();
     if (!userId) throw new BadRequestException('请选择要添加的员工');
     await this.authorizationSDK.members.add('purchase_ops_admin', {
       members: { userList: [{ userID: userId }] },
     });
+    let name = String(input.name ?? '').trim();
+    let avatar = input.avatar ?? null;
+    let email = input.email ?? null;
+    if (!name) {
+      try {
+        const search = await this.authorizationSDK.search.search({ query: userId, pageSize: 20 });
+        const matched: SearchUserEntity | undefined = search.result.userResult?.items?.find(
+          (user: SearchUserEntity) => (user.userID ?? user.miaodaUserID) === userId,
+        );
+        if (matched) {
+          name = this.resolveI18nName(matched.name);
+          avatar = matched.avatar ?? avatar;
+          email = matched.email ?? email;
+        }
+      } catch (error: unknown) {
+        this.logger.warn(`管理员资料回查失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    if (name && name !== '未命名员工') {
+      await this.db.insert(adminProfiles).values({
+        userId,
+        name,
+        avatar,
+        email,
+      }).onConflictDoUpdate({
+        target: adminProfiles.userId,
+        set: { name, avatar, email, updatedAt: new Date() },
+      });
+    }
     return this.listOperationsAdmins();
   }
 
@@ -257,6 +327,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .select({
         id: products.id,
         skuCode: products.skuCode,
+        barcode: products.barcode,
+        styleCode: products.styleCode,
         name: products.name,
         specification: products.specification,
         category: products.category,
@@ -265,6 +337,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         availableQty: sum(inventoryBatches.availableQty),
         nearestExpiryDate: min(inventoryBatches.expiryDate),
         batchCount: count(inventoryBatches.id),
+        isActive: products.isActive,
       })
       .from(products)
       .leftJoin(inventoryBatches, eq(inventoryBatches.productId, products.id))
@@ -272,11 +345,14 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .groupBy(
         products.id,
         products.skuCode,
+        products.barcode,
+        products.styleCode,
         products.name,
         products.specification,
         products.category,
         products.priceCents,
         products.isSample,
+        products.isActive,
       )
       .orderBy(asc(products.category), asc(products.name));
 
@@ -292,6 +368,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       products: rows.map((row: CatalogAggregateRow) => ({
         id: row.id,
         skuCode: row.skuCode,
+        barcode: row.barcode,
+        styleCode: row.styleCode,
         name: row.name,
         specification: row.specification,
         category: row.category,
@@ -300,6 +378,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         availableQty: Number(row.availableQty ?? 0),
         nearestExpiryDate: row.nearestExpiryDate,
         batchCount: Number(row.batchCount),
+        isActive: row.isActive,
       })),
       settings: {
         minimumRegularQty: settings.minimumRegularQty,
@@ -319,8 +398,15 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   ): Promise<SubmitOrderResponse> {
     const items: CartItemInput[] = this.normalizeItems(request.items);
     const idempotencyKey: string = this.validateIdempotencyKey(request.idempotencyKey);
+    const paymentAttachment = await this.validateOrderAttachmentInput(request.paymentAttachment);
     const requestHash: string = createHash('sha256')
-      .update(JSON.stringify(items))
+      .update(JSON.stringify({
+        items,
+        paymentAttachment: {
+          bucketId: paymentAttachment.bucketId,
+          filePath: paymentAttachment.filePath,
+        },
+      }))
       .digest('hex');
 
     const existingRows: OrderRow[] = await this.db
@@ -335,37 +421,39 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .limit(1);
     const replayed: boolean = existingRows.length > 0;
 
+    let created: OrderRow | undefined;
     try {
-      await this.db
-        .insert(orderSubmitCommands)
-        .values({
+      created = await this.db.transaction(async (tx) => {
+        await tx.insert(orderSubmitCommands).values({
           buyerId,
           buyerName: buyerName || '飞书员工',
           idempotencyKey,
           requestHash,
           cart: items,
-        })
-        .onConflictDoNothing();
-    } catch (error: unknown) {
-      this.translateDatabaseError(error);
-    }
-
-    const createdRows: OrderRow[] = await this.db
-      .select()
-      .from(orders)
-      .where(
-        and(
+        }).onConflictDoNothing();
+        const createdRows: OrderRow[] = await tx.select().from(orders).where(and(
           eq(orders.buyerId, buyerId),
           eq(orders.idempotencyKey, idempotencyKey),
-        ),
-      )
-      .limit(1);
-    const created: OrderRow | undefined = createdRows[0];
+        )).limit(1);
+        const order = createdRows[0];
+        if (!order) throw new ConflictException('订单提交结果尚未生成，请稍后重试');
+        if (order.requestHash !== requestHash) {
+          throw new ConflictException('同一幂等键不能提交不同的购物车或付款附件');
+        }
+        await tx.insert(orderAttachments).values({
+          orderId: order.id,
+          uploaderId: buyerId,
+          ...paymentAttachment,
+        }).onConflictDoNothing();
+        return order;
+      });
+    } catch (error: unknown) {
+      if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
+      this.translateDatabaseError(error);
+    }
     if (!created) throw new ConflictException('订单提交结果尚未生成，请稍后重试');
 
-    if (created.requestHash !== requestHash) {
-      throw new ConflictException('同一幂等键不能提交不同的购物车');
-    }
+    if (!replayed) await this.syncInventoryToBase();
 
     return {
       order: await this.buildOrderView(created),
@@ -422,7 +510,93 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       }
       throw new ConflictException('订单已进入配货阶段，收货信息不能再修改');
     }
+    const addressHash = createHash('sha256')
+      .update(JSON.stringify(shippingInfo))
+      .digest('hex');
+    await this.db.insert(userShippingAddresses).values({
+      userId: buyerId,
+      addressHash,
+      recipientName: shippingInfo.recipientName,
+      mobile: shippingInfo.mobile,
+      province: shippingInfo.province,
+      city: shippingInfo.city,
+      district: shippingInfo.district,
+      addressDetail: shippingInfo.addressDetail,
+    }).onConflictDoUpdate({
+      target: [userShippingAddresses.userId, userShippingAddresses.addressHash],
+      set: {
+        useCount: sql`${userShippingAddresses.useCount} + 1`,
+        lastUsedAt: new Date(),
+      },
+    });
     return { order: await this.buildOrderView(updatedRows[0]) };
+  }
+
+  async listMyShippingAddresses(buyerId: string): Promise<ShippingAddressListResponse> {
+    const rows = await this.db.select().from(userShippingAddresses)
+      .where(eq(userShippingAddresses.userId, buyerId))
+      .orderBy(desc(userShippingAddresses.lastUsedAt), desc(userShippingAddresses.id))
+      .limit(20);
+    return {
+      addresses: rows.map((row) => ({
+        id: row.id,
+        recipientName: row.recipientName,
+        mobile: row.mobile,
+        province: row.province,
+        city: row.city,
+        district: row.district,
+        addressDetail: row.addressDetail,
+        useCount: row.useCount,
+        lastUsedAt: row.lastUsedAt.toISOString(),
+      })),
+    };
+  }
+
+  async addOrderAttachment(
+    orderId: string,
+    buyerId: string,
+    input: AddOrderAttachmentRequest,
+  ): Promise<OrderActionResponse> {
+    const owned = await this.db.select().from(orders).where(and(
+      eq(orders.id, orderId),
+      eq(orders.buyerId, buyerId),
+    )).limit(1);
+    if (!owned[0]) throw new NotFoundException('订单不存在');
+    if (owned[0].status === 'CANCELLED') throw new ConflictException('已取消订单不能上传付款附件');
+    const countRows = await this.db.select({ value: count(orderAttachments.id) })
+      .from(orderAttachments).where(eq(orderAttachments.orderId, orderId));
+    if (Number(countRows[0]?.value ?? 0) >= 5) throw new BadRequestException('每个订单最多上传 5 个附件');
+    const attachment = await this.validateOrderAttachmentInput(input);
+    await this.db.insert(orderAttachments).values({
+      orderId,
+      uploaderId: buyerId,
+      ...attachment,
+    }).onConflictDoNothing();
+    return { order: await this.getOrderView(orderId, buyerId) };
+  }
+
+  async removeOrderAttachment(
+    orderId: string,
+    attachmentId: string,
+    buyerId: string,
+  ): Promise<OrderActionResponse> {
+    const owned = await this.db.select().from(orders).where(and(
+      eq(orders.id, orderId),
+      eq(orders.buyerId, buyerId),
+    )).limit(1);
+    if (!owned[0]) throw new NotFoundException('订单不存在');
+    const removed = await this.db.delete(orderAttachments).where(and(
+      eq(orderAttachments.id, attachmentId),
+      eq(orderAttachments.orderId, orderId),
+      eq(orderAttachments.uploaderId, buyerId),
+    )).returning();
+    if (!removed[0]) throw new NotFoundException('附件不存在');
+    try {
+      await this.fileService.from(removed[0].bucketId).remove([removed[0].filePath]);
+    } catch (error: unknown) {
+      this.logger.warn(`附件存储清理失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { order: await this.getOrderView(orderId, buyerId) };
   }
 
   async cancelMyOrder(
@@ -439,6 +613,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     if (!ownedRows[0]) throw new NotFoundException('订单不存在');
 
     await this.insertActionCommand(orderId, 'CANCEL', buyerId, false, idempotencyKey);
+    await this.syncInventoryToBase();
     return { order: await this.getOrderView(orderId, buyerId) };
   }
 
@@ -461,6 +636,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     const action: OrderAction = this.toOrderAction(actionInput);
     const idempotencyKey: string = this.validateIdempotencyKey(idempotencyKeyInput);
     await this.insertActionCommand(orderId, action, actorId, true, idempotencyKey);
+    await this.syncInventoryToBase();
     return { order: await this.getOrderView(orderId) };
   }
 
@@ -469,6 +645,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .select({
         id: products.id,
         skuCode: products.skuCode,
+        barcode: products.barcode,
+        styleCode: products.styleCode,
         name: products.name,
         specification: products.specification,
         category: products.category,
@@ -480,23 +658,29 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         soldQty: sum(inventoryBatches.soldQty),
         nearestExpiryDate: min(inventoryBatches.expiryDate),
         batchCount: count(inventoryBatches.id),
+        isActive: products.isActive,
       })
       .from(products)
       .leftJoin(inventoryBatches, eq(inventoryBatches.productId, products.id))
       .groupBy(
         products.id,
         products.skuCode,
+        products.barcode,
+        products.styleCode,
         products.name,
         products.specification,
         products.category,
         products.priceCents,
         products.isSample,
+        products.isActive,
       )
       .orderBy(asc(products.category), asc(products.name));
 
     const items: InventoryOverviewItem[] = rows.map((row: InventoryAggregateRow) => ({
       id: row.id,
       skuCode: row.skuCode,
+      barcode: row.barcode,
+      styleCode: row.styleCode,
       name: row.name,
       specification: row.specification,
       category: row.category,
@@ -508,6 +692,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       soldQty: Number(row.soldQty ?? 0),
       nearestExpiryDate: row.nearestExpiryDate,
       batchCount: Number(row.batchCount),
+      isActive: row.isActive,
     }));
 
     return {
@@ -531,6 +716,308 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async createProduct(input: ProductMutationRequest): Promise<InventoryOverviewResponse> {
+    const product = this.normalizeProductMutation(input, true);
+    try {
+      await this.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('employee-purchase-inventory-import'))`);
+        const createdRows = await tx.insert(products).values({
+          skuCode: product.skuCode,
+          barcode: product.barcode,
+          styleCode: product.styleCode,
+          name: product.name,
+          specification: product.specification,
+          category: product.category,
+          priceCents: product.priceCents,
+          isSample: product.isSample,
+          isActive: product.isActive,
+        }).returning();
+        const created = createdRows[0];
+        if (!created) throw new ConflictException('商品创建失败');
+        if ((product.initialQuantity ?? 0) > 0) {
+          const sourceRow = await this.nextInventorySourceRow(tx);
+          await tx.insert(inventoryBatches).values({
+            productId: created.id,
+            batchCode: this.buildBatchCode('MANUAL'),
+            sourceRow,
+            productionDate: product.productionDate,
+            expiryDate: product.expiryDate,
+            initialQty: product.initialQuantity ?? 0,
+            availableQty: product.initialQuantity ?? 0,
+          });
+        }
+      });
+    } catch (error: unknown) {
+      if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('products_sku_code')) throw new ConflictException('商品编码已存在');
+      throw error;
+    }
+    await this.syncInventoryToBase();
+    return this.getInventoryOverview();
+  }
+
+  async updateProduct(
+    productId: string,
+    input: ProductMutationRequest,
+  ): Promise<InventoryOverviewResponse> {
+    const product = this.normalizeProductMutation(input, false);
+    const updated = await this.db.update(products).set({
+      skuCode: product.skuCode,
+      barcode: product.barcode,
+      styleCode: product.styleCode,
+      name: product.name,
+      specification: product.specification,
+      category: product.category,
+      priceCents: product.priceCents,
+      isSample: product.isSample,
+      isActive: product.isActive,
+      updatedAt: new Date(),
+    }).where(eq(products.id, productId)).returning();
+    if (!updated[0]) throw new NotFoundException('商品不存在');
+    await this.syncInventoryToBase();
+    return this.getInventoryOverview();
+  }
+
+  async deactivateProduct(productId: string): Promise<InventoryOverviewResponse> {
+    const activeReservations = await this.db
+      .select({ quantity: sum(inventoryBatches.reservedQty) })
+      .from(inventoryBatches)
+      .where(eq(inventoryBatches.productId, productId));
+    if (Number(activeReservations[0]?.quantity ?? 0) > 0) {
+      throw new ConflictException('商品存在订单预留，须先处理相关订单后再删除');
+    }
+    const updated = await this.db.update(products).set({
+      isActive: false,
+      updatedAt: new Date(),
+    }).where(eq(products.id, productId)).returning();
+    if (!updated[0]) throw new NotFoundException('商品不存在');
+    await this.syncInventoryToBase();
+    return this.getInventoryOverview();
+  }
+
+  async previewSupplyImport(file: UploadedSpreadsheet): Promise<SupplyImportPreviewResponse> {
+    if (!file?.buffer || file.size <= 0) throw new BadRequestException('请选择供货 Excel 文件');
+    if (file.size > 10 * 1024 * 1024) throw new BadRequestException('Excel 文件不能超过 10MB');
+    if (!/\.(xlsx|xls)$/iu.test(file.originalname)) {
+      throw new BadRequestException('仅支持 .xlsx 或 .xls 文件');
+    }
+    let workbook: XLSX.WorkBook;
+    try {
+      workbook = XLSX.read(file.buffer, { type: 'buffer', cellDates: true });
+    } catch {
+      throw new BadRequestException('Excel 文件无法解析或已损坏');
+    }
+    const worksheet = workbook.Sheets['低价内购明细表'] ?? workbook.Sheets[workbook.SheetNames[0]];
+    if (!worksheet) throw new BadRequestException('Excel 中没有可读取的工作表');
+    const rawRows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+      header: 1,
+      defval: null,
+      raw: true,
+    });
+    const headerIndex = rawRows.findIndex((row: unknown[]) =>
+      String(row?.[0] ?? '').trim() === '商品编码' && String(row?.[3] ?? '').trim() === '名称');
+    if (headerIndex < 0) throw new BadRequestException('未找到“商品编码/名称”表头，请使用供货模板');
+
+    const existingProducts = await this.db.select().from(products);
+    const productBySku = new Map(existingProducts.map((product) => [product.skuCode, product]));
+    const batches = await this.db.select().from(inventoryBatches);
+    const batchByKey = new Map(batches.map((batch) => [
+      this.batchMatchKey(batch.productId, batch.productionDate, batch.expiryDate),
+      batch,
+    ]));
+    const seenSkus = new Set<string>();
+    const rows: SupplyImportRow[] = [];
+    for (let index = headerIndex + 1; index < rawRows.length; index += 1) {
+      const raw = rawRows[index] ?? [];
+      const skuCode = String(raw[0] ?? '').trim();
+      if (!skuCode) continue;
+      const name = String(raw[3] ?? '').trim();
+      const quantity = Number(raw[5]);
+      const category = String(raw[8] ?? '').trim();
+      const price = Number(raw[9]);
+      if (!name || !Number.isInteger(quantity) || quantity < 0 || !category
+        || !Number.isFinite(price) || price < 0) {
+        throw new BadRequestException(`Excel 第 ${index + 1} 行的商品、数量、类别或定价无效`);
+      }
+      const productionDate = this.normalizeExcelDate(raw[6], index + 1);
+      const expiryDate = this.normalizeExcelDate(raw[7], index + 1);
+      const existing = productBySku.get(skuCode);
+      const duplicate = Boolean(existing) || seenSkus.has(skuCode);
+      const matchingBatch = existing
+        ? batchByKey.get(this.batchMatchKey(existing.id, productionDate, expiryDate))
+        : undefined;
+      const digest = createHash('sha256')
+        .update(JSON.stringify([index + 1, skuCode, productionDate, expiryDate, quantity]))
+        .digest('hex')
+        .slice(0, 16);
+      rows.push({
+        importKey: `${index + 1}-${digest}`,
+        rowNumber: index + 1,
+        skuCode,
+        barcode: String(raw[1] ?? '').trim(),
+        styleCode: String(raw[2] ?? '').trim(),
+        name,
+        specification: String(raw[4] ?? '').trim(),
+        quantity,
+        productionDate,
+        expiryDate,
+        category,
+        priceCents: Math.round(price * 100),
+        duplicate,
+        existingProductId: existing?.id ?? null,
+        existingProductName: existing?.name ?? null,
+        matchingBatchId: matchingBatch?.id ?? null,
+      });
+      seenSkus.add(skuCode);
+    }
+    if (rows.length === 0) throw new BadRequestException('Excel 中没有商品数据');
+    if (rows.length > 1000) throw new BadRequestException('单次最多导入 1000 行');
+    return {
+      fileName: file.originalname.slice(0, 255),
+      rows,
+      duplicateCount: rows.filter((row) => row.duplicate).length,
+      newCount: rows.filter((row) => !row.duplicate).length,
+    };
+  }
+
+  async commitSupplyImport(
+    actorId: string,
+    actorName: string,
+    request: CommitSupplyImportRequest,
+  ): Promise<SupplyImportCommitResponse> {
+    if (!Array.isArray(request.rows) || request.rows.length === 0 || request.rows.length > 1000) {
+      throw new BadRequestException('导入数据需包含 1 至 1000 行');
+    }
+    const resolutionMap = new Map<string, SupplyImportAction>(
+      (request.resolutions ?? []).map((item: SupplyImportResolution) => [item.importKey, item.action]),
+    );
+    const result: SupplyImportCommitResponse = {
+      createdProducts: 0,
+      appendedBatches: 0,
+      overwrittenBatches: 0,
+      importedQuantity: 0,
+    };
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('employee-purchase-inventory-import'))`);
+      let nextSourceRow = await this.nextInventorySourceRow(tx);
+      const productCache = new Map<string, typeof products.$inferSelect>();
+      for (const input of request.rows) {
+        const row = this.validateSupplyImportRow(input);
+        let product = productCache.get(row.skuCode);
+        if (!product) {
+          const found = await tx.select().from(products).where(eq(products.skuCode, row.skuCode)).limit(1);
+          product = found[0];
+        }
+        let action: SupplyImportAction = product
+          ? resolutionMap.get(row.importKey) ?? 'APPEND'
+          : 'CREATE';
+        if (!['CREATE', 'APPEND', 'OVERWRITE'].includes(action)) {
+          throw new BadRequestException(`Excel 第 ${row.rowNumber} 行的冲突处理方式无效`);
+        }
+        if (!product) {
+          const created = await tx.insert(products).values({
+            skuCode: row.skuCode,
+            barcode: row.barcode || null,
+            styleCode: row.styleCode || null,
+            name: row.name,
+            specification: row.specification,
+            category: row.category,
+            priceCents: row.priceCents,
+            isSample: row.category === '小样',
+            isActive: true,
+          }).returning();
+          product = created[0];
+          if (!product) throw new ConflictException(`商品 ${row.skuCode} 创建失败`);
+          productCache.set(row.skuCode, product);
+          result.createdProducts += 1;
+          action = 'CREATE';
+        } else if (action === 'OVERWRITE') {
+          const updated = await tx.update(products).set({
+            barcode: row.barcode || null,
+            styleCode: row.styleCode || null,
+            name: row.name,
+            specification: row.specification,
+            category: row.category,
+            priceCents: row.priceCents,
+            isSample: row.category === '小样',
+            isActive: true,
+            updatedAt: new Date(),
+          }).where(eq(products.id, product.id)).returning();
+          product = updated[0] ?? product;
+          productCache.set(row.skuCode, product);
+        }
+
+        const matching = await tx.select().from(inventoryBatches).where(and(
+          eq(inventoryBatches.productId, product.id),
+          sql`${inventoryBatches.productionDate} IS NOT DISTINCT FROM ${row.productionDate}`,
+          sql`${inventoryBatches.expiryDate} IS NOT DISTINCT FROM ${row.expiryDate}`,
+        )).orderBy(asc(inventoryBatches.createdAt)).limit(1);
+        let batch = matching[0];
+        if (action === 'OVERWRITE' && batch) {
+          const updated = await tx.update(inventoryBatches).set({
+            initialQty: row.quantity + batch.reservedQty + batch.soldQty,
+            availableQty: row.quantity,
+            version: batch.version + 1,
+            updatedAt: new Date(),
+          }).where(eq(inventoryBatches.id, batch.id)).returning();
+          batch = updated[0];
+          result.overwrittenBatches += 1;
+        } else {
+          const created = await tx.insert(inventoryBatches).values({
+            productId: product.id,
+            batchCode: this.buildBatchCode(action === 'CREATE' ? 'NEW' : 'ADD'),
+            sourceRow: nextSourceRow,
+            productionDate: row.productionDate,
+            expiryDate: row.expiryDate,
+            initialQty: row.quantity,
+            availableQty: row.quantity,
+          }).returning();
+          nextSourceRow += 1;
+          batch = created[0];
+          result.appendedBatches += 1;
+        }
+        if (!batch) throw new ConflictException(`商品 ${row.skuCode} 的库存批次写入失败`);
+        await tx.insert(supplyImportEvents).values({
+          productId: product.id,
+          batchId: batch.id,
+          skuCode: row.skuCode,
+          batchCode: batch.batchCode,
+          action,
+          quantity: row.quantity,
+          sourceFile: String(request.fileName ?? '供货导入.xlsx').slice(0, 255),
+          sourceRow: row.rowNumber,
+          actorId,
+          actorName: actorName || '妙搭管理员',
+        });
+        result.importedQuantity += row.quantity;
+      }
+    });
+    await Promise.all([
+      this.syncInventoryToBase(),
+      this.baseSyncService.safelyAppendSupplyImports(
+        String(request.fileName ?? '供货导入.xlsx').slice(0, 255),
+        request.rows,
+        resolutionMap,
+        actorName,
+      ),
+    ]);
+    return result;
+  }
+
+  getOperationsBaseSync(): OperationsBaseSyncView {
+    return {
+      baseUrl: 'https://s02uo5xtawt.feishu.cn/base/IeUObgQcQaUDjsszpmHcvFxgnOc',
+      baseToken: 'IeUObgQcQaUDjsszpmHcvFxgnOc',
+      supplyTableId: 'tblqNw7OPd0AjP4U',
+      inventoryTableId: 'tblZ40WkwC2P2nRq',
+      syncMode: this.baseSyncService.isConfigured() ? 'INITIALIZED' : 'CREDENTIAL_REQUIRED',
+      message: this.baseSyncService.isConfigured()
+        ? '商品库存会在下单、取消、履约和供货导入完成后实时同步，供货导入记录同步追加。'
+        : '多维表格已创建并完成初始数据结构；持续实时写入需配置具备 Base 写权限的飞书应用凭证。',
+    };
+  }
+
   async exportOperationsOrders(): Promise<Buffer> {
     const rows: OrderRow[] = await this.db
       .select()
@@ -551,6 +1038,9 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         城市: order.shippingInfo?.city ?? '',
         区县: order.shippingInfo?.district ?? '',
         详细地址: order.shippingInfo?.addressDetail ?? '',
+        付款附件: order.attachments.length > 0
+          ? order.attachments.map((attachment) => `${attachment.fileName}: ${attachment.url}`).join('\n')
+          : '',
         商品编码: item.skuCode,
         商品名称: item.productName,
         规格: item.specification,
@@ -568,12 +1058,131 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     worksheet['!cols'] = [
       { wch: 28 }, { wch: 12 }, { wch: 20 }, { wch: 12 }, { wch: 12 },
       { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 36 },
-      { wch: 18 }, { wch: 42 }, { wch: 18 }, { wch: 10 }, { wch: 8 },
+      { wch: 45 }, { wch: 18 }, { wch: 42 }, { wch: 18 }, { wch: 10 }, { wch: 8 },
       { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 14 },
     ];
+    orderViews.flatMap((order) => order.items.map(() => order.attachments[0]?.url ?? ''))
+      .forEach((url, index) => {
+        if (!url) return;
+        const address = XLSX.utils.encode_cell({ r: index + 1, c: 10 });
+        if (worksheet[address]) {
+          worksheet[address].l = { Target: url, Tooltip: '打开付款附件' };
+          worksheet[address].s = { alignment: { wrapText: true, vertical: 'top' } };
+        }
+      });
     const workbook: XLSX.WorkBook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, '供货订单');
     return Buffer.from(XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }));
+  }
+
+  private normalizeProductMutation(
+    input: ProductMutationRequest,
+    includeInitialQuantity: boolean,
+  ): ProductMutationRequest {
+    const product: ProductMutationRequest = {
+      skuCode: String(input?.skuCode ?? '').trim(),
+      barcode: String(input?.barcode ?? '').trim() || null,
+      styleCode: String(input?.styleCode ?? '').trim() || null,
+      name: String(input?.name ?? '').trim(),
+      specification: String(input?.specification ?? '').trim(),
+      category: String(input?.category ?? '').trim(),
+      priceCents: Number(input?.priceCents),
+      isSample: Boolean(input?.isSample),
+      isActive: input?.isActive !== false,
+      initialQuantity: includeInitialQuantity ? Number(input?.initialQuantity ?? 0) : undefined,
+      productionDate: this.normalizeOptionalDate(input?.productionDate),
+      expiryDate: this.normalizeOptionalDate(input?.expiryDate),
+    };
+    if (!/^[A-Za-z0-9_-]{1,64}$/u.test(product.skuCode)) {
+      throw new BadRequestException('商品编码仅支持字母、数字、下划线和短横线，最长 64 位');
+    }
+    if (!product.name || product.name.length > 255) throw new BadRequestException('请填写商品名称');
+    if (product.specification.length > 255) throw new BadRequestException('商品规格不能超过 255 字');
+    if (!product.category || product.category.length > 64) throw new BadRequestException('请填写商品类别');
+    if (!Number.isInteger(product.priceCents) || product.priceCents < 0) {
+      throw new BadRequestException('商品价格无效');
+    }
+    if (includeInitialQuantity && (!Number.isInteger(product.initialQuantity)
+      || Number(product.initialQuantity) < 0)) {
+      throw new BadRequestException('初始库存必须是非负整数');
+    }
+    return product;
+  }
+
+  private normalizeOptionalDate(value: unknown): string | null {
+    const text = String(value ?? '').trim();
+    if (!text) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(text) || Number.isNaN(Date.parse(`${text}T00:00:00Z`))) {
+      throw new BadRequestException(`日期格式无效：${text}`);
+    }
+    return text;
+  }
+
+  private normalizeExcelDate(value: unknown, rowNumber: number): string | null {
+    if (value === null || value === undefined || value === '') return null;
+    if (value instanceof Date) return value.toISOString().slice(0, 10);
+    if (typeof value === 'number') {
+      const parsed = XLSX.SSF.parse_date_code(value);
+      if (!parsed) throw new BadRequestException(`Excel 第 ${rowNumber} 行日期无效`);
+      return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+    }
+    const text = String(value).trim();
+    const match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u);
+    if (!match) throw new BadRequestException(`Excel 第 ${rowNumber} 行日期无效：${text}`);
+    return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
+  }
+
+  private validateSupplyImportRow(input: SupplyImportRow): SupplyImportRow {
+    const row: SupplyImportRow = {
+      ...input,
+      importKey: String(input?.importKey ?? '').trim(),
+      rowNumber: Number(input?.rowNumber),
+      skuCode: String(input?.skuCode ?? '').trim(),
+      barcode: String(input?.barcode ?? '').trim(),
+      styleCode: String(input?.styleCode ?? '').trim(),
+      name: String(input?.name ?? '').trim(),
+      specification: String(input?.specification ?? '').trim(),
+      quantity: Number(input?.quantity),
+      productionDate: this.normalizeOptionalDate(input?.productionDate),
+      expiryDate: this.normalizeOptionalDate(input?.expiryDate),
+      category: String(input?.category ?? '').trim(),
+      priceCents: Number(input?.priceCents),
+      duplicate: Boolean(input?.duplicate),
+      existingProductId: input?.existingProductId ?? null,
+      existingProductName: input?.existingProductName ?? null,
+      matchingBatchId: input?.matchingBatchId ?? null,
+    };
+    if (!row.importKey || !Number.isInteger(row.rowNumber) || row.rowNumber < 1
+      || !/^[A-Za-z0-9_-]{1,64}$/u.test(row.skuCode) || !row.name
+      || !Number.isInteger(row.quantity) || row.quantity < 0
+      || !Number.isInteger(row.priceCents) || row.priceCents < 0 || !row.category) {
+      throw new BadRequestException(`Excel 第 ${row.rowNumber || '?'} 行数据无效`);
+    }
+    return row;
+  }
+
+  private batchMatchKey(
+    productId: string,
+    productionDate: string | null,
+    expiryDate: string | null,
+  ): string {
+    return `${productId}|${productionDate ?? ''}|${expiryDate ?? ''}`;
+  }
+
+  private buildBatchCode(prefix: string): string {
+    return `${prefix}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`.toUpperCase();
+  }
+
+  private async nextInventorySourceRow(database: PostgresJsDatabase): Promise<number> {
+    const rows = await database.select({ value: max(inventoryBatches.sourceRow) })
+      .from(inventoryBatches);
+    return Number(rows[0]?.value ?? 0) + 1;
+  }
+
+  private async syncInventoryToBase(): Promise<void> {
+    if (!this.baseSyncService.isConfigured()) return;
+    const overview = await this.getInventoryOverview();
+    await this.baseSyncService.safelySyncInventory(overview.items);
   }
 
   private normalizeItems(itemsInput: CartItemInput[]): CartItemInput[] {
@@ -624,6 +1233,35 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('详细地址需填写 5 至 200 个字符');
     }
     return normalized;
+  }
+
+  private async validateOrderAttachmentInput(
+    input: AddOrderAttachmentRequest,
+  ): Promise<AddOrderAttachmentRequest> {
+    if (!input) throw new BadRequestException('付款截图为必填项');
+    const bucketId = String(input.bucketId ?? '').trim();
+    const filePath = String(input.filePath ?? '').trim();
+    const defaultBucket = await this.fileService.getDefaultBucket();
+    if (!bucketId || bucketId !== defaultBucket || !filePath) {
+      throw new BadRequestException('付款附件存储位置无效');
+    }
+    const metadata = await this.fileService.from(bucketId).getFileMetadata(filePath);
+    if (!metadata) throw new BadRequestException('付款附件不存在或上传未完成');
+    const mimeType = metadata.metadata.mimeType || String(input.mimeType ?? '');
+    const fileSize = Number(metadata.metadata.contentLength || input.fileSize);
+    if (!/^(image\/(png|jpeg|webp)|application\/pdf)$/iu.test(mimeType)) {
+      throw new BadRequestException('付款附件仅支持 PNG、JPG、WebP 或 PDF');
+    }
+    if (!Number.isInteger(fileSize) || fileSize <= 0 || fileSize > 10 * 1024 * 1024) {
+      throw new BadRequestException('单个付款附件不能超过 10MB');
+    }
+    return {
+      bucketId,
+      filePath,
+      fileName: String(input.fileName || metadata.name || '付款附件').slice(0, 255),
+      mimeType,
+      fileSize,
+    };
   }
 
   private orderStatusLabel(status: OrderStatus): string {
@@ -694,11 +1332,12 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async buildOrderView(row: OrderRow): Promise<OrderView> {
-    const itemRows: OrderItemRow[] = await this.db
-      .select()
-      .from(orderItems)
-      .where(eq(orderItems.orderId, row.id))
-      .orderBy(asc(orderItems.createdAt), asc(orderItems.id));
+    const [itemRows, attachmentRows] = await Promise.all([
+      this.db.select().from(orderItems).where(eq(orderItems.orderId, row.id))
+        .orderBy(asc(orderItems.createdAt), asc(orderItems.id)),
+      this.db.select().from(orderAttachments).where(eq(orderAttachments.orderId, row.id))
+        .orderBy(asc(orderAttachments.createdAt), asc(orderAttachments.id)),
+    ]);
     const items: OrderItemView[] = itemRows.map((item: OrderItemRow) => ({
       id: item.id,
       productId: item.productId,
@@ -710,6 +1349,15 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       quantity: item.quantity,
       subtotalCents: item.subtotalCents,
     }));
+    const attachments = await Promise.all(attachmentRows.map(async (attachment) => ({
+      id: attachment.id,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+      fileSize: attachment.fileSize,
+      url: await this.fileService.from(attachment.bucketId)
+        .createSignedUrl(attachment.filePath, 7 * 24 * 60 * 60),
+      createdAt: attachment.createdAt.toISOString(),
+    })));
     return {
       id: row.id,
       orderNo: row.orderNo,
@@ -739,6 +1387,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
             completedAt: row.shippingInfoCompletedAt.toISOString(),
           }
         : null,
+      attachments,
       items,
     };
   }

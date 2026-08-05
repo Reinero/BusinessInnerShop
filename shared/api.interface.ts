@@ -28,6 +28,8 @@ export interface PurchaseSettingsView {
 export interface ProductSummary {
   id: string;
   skuCode: string;
+  barcode: string | null;
+  styleCode: string | null;
   name: string;
   specification: string;
   category: string;
@@ -36,6 +38,7 @@ export interface ProductSummary {
   availableQty: number;
   nearestExpiryDate: string | null;
   batchCount: number;
+  isActive: boolean;
 }
 
 export interface CatalogResponse {
@@ -51,6 +54,7 @@ export interface CartItemInput {
 export interface SubmitOrderRequest {
   idempotencyKey: string;
   items: CartItemInput[];
+  paymentAttachment: AddOrderAttachmentRequest;
 }
 
 export interface ShippingInfoRequest {
@@ -64,6 +68,16 @@ export interface ShippingInfoRequest {
 
 export interface ShippingInfoView extends ShippingInfoRequest {
   completedAt: string;
+}
+
+export interface ShippingAddressView extends ShippingInfoRequest {
+  id: string;
+  useCount: number;
+  lastUsedAt: string;
+}
+
+export interface ShippingAddressListResponse {
+  addresses: ShippingAddressView[];
 }
 
 export interface OrderItemView {
@@ -91,7 +105,25 @@ export interface OrderView {
   updatedAt: string;
   shippingInfoExpiresAt: string;
   shippingInfo: ShippingInfoView | null;
+  attachments: OrderAttachmentView[];
   items: OrderItemView[];
+}
+
+export interface OrderAttachmentView {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  url: string;
+  createdAt: string;
+}
+
+export interface AddOrderAttachmentRequest {
+  bucketId: string;
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
 }
 
 export interface SubmitOrderResponse {
@@ -140,12 +172,85 @@ export interface OperationsAdminListResponse {
 
 export interface AddOperationsAdminRequest {
   userId: string;
+  name?: string;
+  avatar?: string | null;
+  email?: string | null;
 }
 
 export interface PurchaseIdentityListResponse {
   employees: OperationsAdminView[];
   admins: OperationsAdminView[];
   adminBroadScope: boolean;
+}
+
+export interface ProductMutationRequest {
+  skuCode: string;
+  barcode?: string | null;
+  styleCode?: string | null;
+  name: string;
+  specification: string;
+  category: string;
+  priceCents: number;
+  isSample: boolean;
+  isActive?: boolean;
+  initialQuantity?: number;
+  productionDate?: string | null;
+  expiryDate?: string | null;
+}
+
+export type SupplyImportAction = 'CREATE' | 'APPEND' | 'OVERWRITE';
+
+export interface SupplyImportRow {
+  importKey: string;
+  rowNumber: number;
+  skuCode: string;
+  barcode: string;
+  styleCode: string;
+  name: string;
+  specification: string;
+  quantity: number;
+  productionDate: string | null;
+  expiryDate: string | null;
+  category: string;
+  priceCents: number;
+  duplicate: boolean;
+  existingProductId: string | null;
+  existingProductName: string | null;
+  matchingBatchId: string | null;
+}
+
+export interface SupplyImportPreviewResponse {
+  fileName: string;
+  rows: SupplyImportRow[];
+  duplicateCount: number;
+  newCount: number;
+}
+
+export interface SupplyImportResolution {
+  importKey: string;
+  action: SupplyImportAction;
+}
+
+export interface CommitSupplyImportRequest {
+  fileName: string;
+  rows: SupplyImportRow[];
+  resolutions: SupplyImportResolution[];
+}
+
+export interface SupplyImportCommitResponse {
+  createdProducts: number;
+  appendedBatches: number;
+  overwrittenBatches: number;
+  importedQuantity: number;
+}
+
+export interface OperationsBaseSyncView {
+  baseUrl: string;
+  baseToken: string;
+  supplyTableId: string;
+  inventoryTableId: string;
+  syncMode: 'INITIALIZED' | 'CREDENTIAL_REQUIRED';
+  message: string;
 }
 
 export interface ApiErrorPayload {
