@@ -149,8 +149,24 @@ export interface InventoryOverviewItem extends ProductSummary {
   soldQty: number;
 }
 
+export interface InventoryBatchOverviewItem extends ProductSummary {
+  batchId: string;
+  batchCode: string;
+  sourceRow: number;
+  productionDate: string | null;
+  expiryDate: string | null;
+  initialQty: number;
+  reservedQty: number;
+  soldQty: number;
+  productIsActive: boolean;
+  batchIsActive: boolean;
+  isExpired: boolean;
+  isSellable: boolean;
+}
+
 export interface InventoryOverviewResponse {
   items: InventoryOverviewItem[];
+  batches: InventoryBatchOverviewItem[];
   totalInitialQty: number;
   totalAvailableQty: number;
   totalReservedQty: number;
@@ -199,6 +215,7 @@ export interface ProductMutationRequest {
   initialQuantity?: number;
   productionDate?: string | null;
   expiryDate?: string | null;
+  batchIsActive?: boolean;
 }
 
 export type SupplyImportAction = 'CREATE' | 'APPEND' | 'OVERWRITE';

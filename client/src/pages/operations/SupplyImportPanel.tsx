@@ -50,7 +50,7 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
         row.importKey,
         row.duplicate ? 'OVERWRITE' : 'CREATE',
       ])) as Record<string, SupplyImportAction>);
-      toast.success(`已读取 ${response.rows.length} 行，发现 ${response.duplicateCount} 个重复商品`);
+      toast.success(`已读取 ${response.rows.length} 行，发现 ${response.duplicateCount} 个同有效期重复批次`);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '供货文件读取失败');
     } finally {
@@ -98,7 +98,7 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
             <FileUp className="size-6 text-[#0797a3]" />导入供货 Excel
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            按商品编码识别重复项；勾选表示覆盖同批次可供量，不勾选表示追加新批次，历史订单不受影响。
+            以“商品编码 + 生产日期 + 有效期至”识别批次；不同有效期始终分开新增，只有完全相同批次才询问覆盖或追加。
           </p>
         </div>
         <div>
@@ -122,7 +122,7 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
             <div>
               <CardTitle className="text-lg">{preview.fileName}</CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                新商品 {preview.newCount} 个 · 重复商品 {preview.duplicateCount} 个
+                新批次 {preview.newCount} 个 · 同日期重复批次 {preview.duplicateCount} 个
               </p>
             </div>
             {preview.duplicateCount > 0 && (

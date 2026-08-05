@@ -20,7 +20,7 @@ import { toast } from 'sonner';
 import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurrentUserProfile';
 
 import type {
-  InventoryOverviewItem,
+  InventoryBatchOverviewItem,
   InventoryOverviewResponse,
   OperationsAdminView,
   OrderAction,
@@ -187,10 +187,10 @@ const OperationsPage = () => {
     void loadData();
   }, []);
 
-  const lowStockItems: InventoryOverviewItem[] = useMemo(() => (
-    inventory?.items
-      .filter((item: InventoryOverviewItem) => item.availableQty <= 10)
-      .sort((left: InventoryOverviewItem, right: InventoryOverviewItem) =>
+  const lowStockItems: InventoryBatchOverviewItem[] = useMemo(() => (
+    inventory?.batches
+      .filter((item: InventoryBatchOverviewItem) => item.isSellable && item.availableQty <= 10)
+      .sort((left: InventoryBatchOverviewItem, right: InventoryBatchOverviewItem) =>
         left.availableQty - right.availableQty)
       .slice(0, 12) ?? []
   ), [inventory]);
@@ -239,7 +239,7 @@ const OperationsPage = () => {
 
   const stats = [
     { label: '初始库存', value: inventory.totalInitialQty, icon: Warehouse },
-    { label: '可用库存', value: inventory.totalAvailableQty, icon: Boxes },
+    { label: '可售库存', value: inventory.totalAvailableQty, icon: Boxes },
     { label: '订单预留', value: inventory.totalReservedQty, icon: ClipboardCheck },
     { label: '已售数量', value: inventory.totalSoldQty, icon: CheckCircle2 },
   ];
@@ -281,7 +281,7 @@ const OperationsPage = () => {
 
       <SupplyImportPanel onChanged={loadData} />
 
-      <ProductManagementPanel items={inventory.items} onChanged={loadData} />
+      <ProductManagementPanel items={inventory.batches} onChanged={loadData} />
 
       <section className="space-y-4">
         <div>
@@ -441,12 +441,12 @@ const OperationsPage = () => {
           <p className="mt-1 text-sm text-muted-foreground">可用库存不高于 10 件的商品，按库存从低到高排列。</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-ai-section-type="card-list">
-          {lowStockItems.map((item: InventoryOverviewItem) => (
-            <Card key={item.id} className="brand-page-card rounded-2xl">
+          {lowStockItems.map((item: InventoryBatchOverviewItem) => (
+            <Card key={item.batchId} className="brand-page-card rounded-2xl">
               <CardContent className="flex items-start justify-between gap-4 pt-6">
                 <div className="min-w-0">
                   <p className="line-clamp-2 font-medium">{item.name}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">{item.skuCode} · {item.batchCount} 个批次</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{item.skuCode} · 有效期至 {item.expiryDate ?? '未设置'}</p>
                 </div>
                 <Badge variant={item.availableQty === 0 ? 'destructive' : 'secondary'}>{item.availableQty} 件</Badge>
               </CardContent>

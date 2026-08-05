@@ -360,6 +360,7 @@ export const inventoryBatches = pgTable("inventory_batches", {
   sourceRow: integer("source_row").notNull().unique(),
   productionDate: date("production_date"),
   expiryDate: date("expiry_date"),
+  isActive: boolean("is_active").notNull().default(true),
   initialQty: integer("initial_qty").notNull(),
   availableQty: integer("available_qty").notNull(),
   reservedQty: integer("reserved_qty").notNull().default(0),
