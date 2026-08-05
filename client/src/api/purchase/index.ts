@@ -23,6 +23,7 @@ import type {
   SubmitOrderResponse,
   SupplyImportCommitResponse,
   SupplyImportPreviewResponse,
+  SyncOperationsAdminProfilesRequest,
 } from '@shared/api.interface';
 
 class PurchaseApiError extends Error {
@@ -132,6 +133,14 @@ export const addOperationsAdmin = async (
     data: payload,
   });
 
+export const syncOperationsAdminProfiles = async (
+  payload: SyncOperationsAdminProfilesRequest,
+): Promise<OperationsAdminListResponse> => request<OperationsAdminListResponse>({
+  url: '/api/purchase/operations/admins/profiles',
+  method: 'POST',
+  data: payload,
+});
+
 export const addOrderAttachment = async (
   orderId: string,
   payload: AddOrderAttachmentRequest,
@@ -146,6 +155,22 @@ export const listMyShippingAddresses = async (): Promise<ShippingAddressListResp
     url: '/api/purchase/shipping-addresses/mine',
     method: 'GET',
   });
+
+export const updateMyShippingAddress = async (
+  addressId: string,
+  payload: ShippingInfoRequest,
+): Promise<ShippingAddressListResponse> => request<ShippingAddressListResponse>({
+  url: `/api/purchase/shipping-addresses/${encodeURIComponent(addressId)}`,
+  method: 'PUT',
+  data: payload,
+});
+
+export const deleteMyShippingAddress = async (
+  addressId: string,
+): Promise<ShippingAddressListResponse> => request<ShippingAddressListResponse>({
+  url: `/api/purchase/shipping-addresses/${encodeURIComponent(addressId)}`,
+  method: 'DELETE',
+});
 
 export const removeOrderAttachment = async (
   orderId: string,

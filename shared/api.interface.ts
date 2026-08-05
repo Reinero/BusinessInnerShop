@@ -54,7 +54,6 @@ export interface CartItemInput {
 export interface SubmitOrderRequest {
   idempotencyKey: string;
   items: CartItemInput[];
-  paymentAttachment: AddOrderAttachmentRequest;
 }
 
 export interface ShippingInfoRequest {
@@ -175,6 +174,10 @@ export interface AddOperationsAdminRequest {
   name?: string;
   avatar?: string | null;
   email?: string | null;
+}
+
+export interface SyncOperationsAdminProfilesRequest {
+  admins: AddOperationsAdminRequest[];
 }
 
 export interface PurchaseIdentityListResponse {

@@ -16,21 +16,17 @@ import {
   ShoppingCart,
   Sparkles,
   Truck,
-  Upload,
-  X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type {
   CatalogResponse,
-  AddOrderAttachmentRequest,
   ProductSummary,
   PurchaseSettingsView,
   SubmitOrderRequest,
 } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
-import { uploadFile } from '@client/src/components/business-ui/api/files/service';
 import heroImage from '@client/src/assets/brand/hero-botanical-science.webp';
 import { Alert, AlertDescription, AlertTitle } from '@client/src/components/ui/alert';
 import { Badge } from '@client/src/components/ui/badge';
@@ -42,7 +38,6 @@ import { Input } from '@client/src/components/ui/input';
 import { Skeleton } from '@client/src/components/ui/skeleton';
 import { UniversalLink } from '@lark-apaas/client-toolkit/components/UniversalLink';
 import { Image } from '@client/src/components/ui/image';
-import PaymentQrCard from '@client/src/components/PaymentQrCard';
 
 const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
 
@@ -53,13 +48,11 @@ const StorefrontPage = () => {
   const [keyword, setKeyword] = useState<string>('');
   const [category, setCategory] = useState<string>('全部');
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
-  const [paymentFile, setPaymentFile] = useState<File | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [cartExpanded, setCartExpanded] = useState<boolean>(true);
   const submitKeyRef = useRef<string | null>(null);
-  const uploadedPaymentRef = useRef<AddOrderAttachmentRequest | null>(null);
 
   useEffect(() => {
     const loadCatalog = async (): Promise<void> => {
@@ -131,37 +124,20 @@ const StorefrontPage = () => {
 
   const handleSubmit = async (): Promise<void> => {
     if (!meetsMinimum || submitting) return;
-    if (!paymentFile) {
-      toast.error('请先上传付款截图，付款附件为必填项');
-      return;
-    }
     const idempotencyKey: string = submitKeyRef.current ?? crypto.randomUUID();
     submitKeyRef.current = idempotencyKey;
     try {
       setSubmitting(true);
-      if (!uploadedPaymentRef.current) {
-        const uploaded = await uploadFile(paymentFile);
-        uploadedPaymentRef.current = {
-          bucketId: uploaded.bucketId,
-          filePath: uploaded.filePath,
-          fileName: paymentFile.name,
-          mimeType: paymentFile.type,
-          fileSize: paymentFile.size,
-        };
-      }
       const request: SubmitOrderRequest = {
         idempotencyKey,
         items: cartProducts.map((product: ProductSummary) => ({
           productId: product.id,
           quantity: cart[product.id] ?? 0,
         })),
-        paymentAttachment: uploadedPaymentRef.current,
       };
       const result = await purchase.submitOrder(request);
       toast.success(`订单 ${result.order.orderNo} 已提交，库存已锁定`);
       setCart({});
-      setPaymentFile(null);
-      uploadedPaymentRef.current = null;
       submitKeyRef.current = null;
       navigate(`/orders/${result.order.id}/shipping`);
     } catch (submitError: unknown) {
@@ -423,40 +399,15 @@ const StorefrontPage = () => {
                     <p className="text-sm text-warning">还需 {Math.max(settings.minimumRegularQty - regularQty, 0)} 件正装才可提交</p>
                   )}
 
-                  <div className="rounded-xl border border-[#08a7b4]/20 bg-[#edf9f7]/60 p-3">
-                    <PaymentQrCard amountCents={goodsAmount + shippingFee} compact />
-                    <div className="mt-4 flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-primary"><span className="text-destructive">*</span> 付款截图</p>
-                      {paymentFile && <Button type="button" size="icon" variant="ghost" className="size-7" aria-label="移除付款截图" onClick={() => { setPaymentFile(null); uploadedPaymentRef.current = null; submitKeyRef.current = null; }}><X className="size-4" /></Button>}
-                    </div>
-                    {paymentFile ? (
-                      <p className="mt-1 truncate text-xs text-muted-foreground">{paymentFile.name} · {(paymentFile.size / 1024 / 1024).toFixed(2)}MB</p>
-                    ) : (
-                      <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#08a7b4]/40 bg-white px-3 py-3 text-sm text-[#087f8b] hover:bg-[#f7fffe]">
-                        <Upload className="size-4" />上传付款截图（必填）
-                        <input className="hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={(event) => {
-                          const file = event.target.files?.[0];
-                          event.target.value = '';
-                          if (!file) return;
-                          if (!/^(image\/(png|jpeg|webp)|application\/pdf)$/iu.test(file.type)) { toast.error('仅支持 PNG、JPG、WebP 或 PDF'); return; }
-                          if (file.size > 10 * 1024 * 1024) { toast.error('付款附件不能超过 10MB'); return; }
-                          setPaymentFile(file);
-                          uploadedPaymentRef.current = null;
-                          submitKeyRef.current = null;
-                        }} />
-                      </label>
-                    )}
-                  </div>
-
                   <Button
                     type="button"
                     size="lg"
                     className="w-full rounded-full bg-[#08a7b4] text-white shadow-lg shadow-[#08a7b4]/20 hover:bg-[#078e98]"
-                    disabled={!meetsMinimum || !paymentFile || submitting}
+                    disabled={!meetsMinimum || submitting}
                     onClick={() => void handleSubmit()}
                     data-ai-section-type="button"
                   >
-                    {submitting ? '正在上传凭证并原子验库…' : <><Check />提交订单并填写收货信息</>}
+                    {submitting ? '正在原子验库并锁定库存…' : <><Check />提交订单并锁定库存</>}
                   </Button>
                 </div>
               </CardContent>
@@ -486,9 +437,9 @@ const StorefrontPage = () => {
                   type="button"
                   size="icon"
                   className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]"
-                  disabled={!meetsMinimum || !paymentFile || submitting}
+                  disabled={!meetsMinimum || submitting}
                   onClick={() => void handleSubmit()}
-                  aria-label="提交订单并填写收货信息"
+                  aria-label="提交订单并锁定库存"
                 >
                   <Check />
                 </Button>
