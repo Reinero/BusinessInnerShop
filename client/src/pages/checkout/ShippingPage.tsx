@@ -1,16 +1,18 @@
 import { type FormEvent, useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Clock3, MapPin, PackageCheck, Phone, UserRound } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock3, History, MapPin, PackageCheck, Phone, UserRound } from 'lucide-react';
 import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurrentUserProfile';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
-import type { OrderView, ShippingInfoRequest } from '@shared/api.interface';
+import type { OrderView, ShippingAddressView, ShippingInfoRequest } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
+import { Checkbox } from '@client/src/components/ui/checkbox';
 import { Input } from '@client/src/components/ui/input';
 import { Label } from '@client/src/components/ui/label';
 import { Skeleton } from '@client/src/components/ui/skeleton';
+import PaymentQrCard from '@client/src/components/PaymentQrCard';
 
 const initialShippingInfo: ShippingInfoRequest = {
   recipientName: '',
@@ -27,6 +29,7 @@ const ShippingPage = () => {
   const userInfo = useCurrentUserProfile();
   const [order, setOrder] = useState<OrderView | null>(null);
   const [form, setForm] = useState<ShippingInfoRequest>(initialShippingInfo);
+  const [addresses, setAddresses] = useState<ShippingAddressView[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [now, setNow] = useState<number>(() => Date.now());
@@ -40,8 +43,12 @@ const ShippingPage = () => {
     const loadOrder = async (): Promise<void> => {
       try {
         setLoading(true);
-        const result: OrderView = await purchase.getMyOrder(id);
+        const [result, addressResult] = await Promise.all([
+          purchase.getMyOrder(id),
+          purchase.listMyShippingAddresses(),
+        ]);
         setOrder(result);
+        setAddresses(addressResult.addresses);
         setForm(result.shippingInfo ?? {
           ...initialShippingInfo,
           recipientName: userInfo?.name || result.buyerName,
@@ -58,6 +65,26 @@ const ShippingPage = () => {
   const updateField = (field: keyof ShippingInfoRequest, value: string): void => {
     setForm((current: ShippingInfoRequest) => ({ ...current, [field]: value }));
   };
+
+  const applySavedAddress = (address: ShippingAddressView): void => {
+    setForm({
+      recipientName: address.recipientName,
+      mobile: address.mobile,
+      province: address.province,
+      city: address.city,
+      district: address.district,
+      addressDetail: address.addressDetail,
+    });
+  };
+
+  const isSelectedAddress = (address: ShippingAddressView): boolean => (
+    address.recipientName === form.recipientName
+    && address.mobile === form.mobile
+    && address.province === form.province
+    && address.city === form.city
+    && address.district === form.district
+    && address.addressDetail === form.addressDetail
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -124,6 +151,26 @@ const ShippingPage = () => {
             )}
           </CardHeader>
           <CardContent className="p-6 sm:p-8">
+            {addresses.length > 0 && (
+              <div className="mb-6 space-y-3 rounded-2xl border border-[#08a7b4]/20 bg-[#edf9f7]/55 p-4">
+                <div>
+                  <p className="flex items-center gap-2 font-semibold text-primary"><History className="size-4 text-[#0797a3]" />使用上次收货地址</p>
+                  <p className="mt-1 text-xs text-muted-foreground">地址仅属于当前登录员工；相同地址不会重复建档。</p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {addresses.map((address) => (
+                    <label key={address.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border bg-white p-3 text-sm transition ${isSelectedAddress(address) ? 'border-[#08a7b4] ring-2 ring-[#08a7b4]/15' : 'hover:border-[#08a7b4]/50'}`}>
+                      <Checkbox checked={isSelectedAddress(address)} onCheckedChange={(checked) => { if (checked) applySavedAddress(address); }} disabled={!canEdit} />
+                      <span className="min-w-0">
+                        <span className="block font-medium">{address.recipientName} · {address.mobile}</span>
+                        <span className="mt-1 block leading-5 text-muted-foreground">{address.province}{address.city}{address.district}{address.addressDetail}</span>
+                        <span className="mt-1 block text-xs text-muted-foreground">已使用 {address.useCount} 次</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             <form className="space-y-5" onSubmit={(event) => void submit(event)}>
               <div className="grid gap-5 sm:grid-cols-2">
                 <div className="space-y-2">
@@ -173,6 +220,7 @@ const ShippingPage = () => {
         <Card className="brand-page-card h-fit rounded-2xl lg:sticky lg:top-32">
           <CardHeader><CardTitle className="text-lg">订单摘要</CardTitle></CardHeader>
           <CardContent className="space-y-4">
+            <PaymentQrCard amountCents={order.payableAmountCents} />
             {order.items.map((item) => (
               <div key={item.id} className="border-b pb-3 text-sm last:border-0">
                 <p className="line-clamp-2 font-medium">{item.productName}</p>

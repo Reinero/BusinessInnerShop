@@ -1,7 +1,7 @@
 /* eslint-disable */
 /** auto generated, do not edit */
 import { sql } from 'drizzle-orm';
-import { boolean, date, foreignKey, index, integer, jsonb, pgTable, smallint, uniqueIndex, uuid, varchar, customType } from "drizzle-orm/pg-core"
+import { boolean, date, foreignKey, index, integer, jsonb, pgTable, smallint, text, uniqueIndex, uuid, varchar, customType } from "drizzle-orm/pg-core"
 
 export const customTimestamptz = customType<{
   data: Date;
@@ -115,6 +115,79 @@ export const fileAttachmentArray = customType<{
       return { bucket_id: bucketId.trim(), file_path: filePath.trim() };
     });
   },
+});
+
+export const userShippingAddresses = pgTable("user_shipping_addresses", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: varchar("user_id", { length: 128 }).notNull(),
+  addressHash: text("address_hash").notNull(),
+  recipientName: varchar("recipient_name", { length: 30 }).notNull(),
+  mobile: varchar("mobile", { length: 20 }).notNull(),
+  province: varchar("province", { length: 30 }).notNull(),
+  city: varchar("city", { length: 30 }).notNull(),
+  district: varchar("district", { length: 30 }).notNull(),
+  addressDetail: varchar("address_detail", { length: 200 }).notNull(),
+  useCount: integer("use_count").notNull().default(1),
+  lastUsedAt: customTimestamptz("last_used_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("user_shipping_addresses_user_id_address_hash_key").on(table.userId, table.addressHash),
+  index("user_shipping_addresses_user_idx").on(table.userId, table.lastUsedAt, table.id),
+]);
+
+export const supplyImportEvents = pgTable("supply_import_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  productId: uuid("product_id").notNull(),
+  batchId: uuid("batch_id").notNull(),
+  skuCode: varchar("sku_code", { length: 64 }).notNull(),
+  batchCode: varchar("batch_code", { length: 64 }).notNull(),
+  action: varchar("action", { length: 16 }).notNull(),
+  quantity: integer("quantity").notNull(),
+  sourceFile: varchar("source_file", { length: 255 }).notNull(),
+  sourceRow: integer("source_row").notNull(),
+  actorId: varchar("actor_id", { length: 128 }).notNull(),
+  actorName: varchar("actor_name", { length: 255 }).notNull(),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("supply_import_events_created_idx").on(table.createdAt, table.id),
+  foreignKey({
+    columns: [table.productId],
+    foreignColumns: [products.id],
+    name: "supply_import_events_product_id_fkey",
+  }),
+  foreignKey({
+    columns: [table.batchId],
+    foreignColumns: [inventoryBatches.id],
+    name: "supply_import_events_batch_id_fkey",
+  }),
+]);
+
+export const orderAttachments = pgTable("order_attachments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orderId: uuid("order_id").notNull(),
+  uploaderId: varchar("uploader_id", { length: 128 }).notNull(),
+  bucketId: varchar("bucket_id", { length: 128 }).notNull(),
+  filePath: text("file_path").notNull(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  mimeType: varchar("mime_type", { length: 128 }).notNull(),
+  fileSize: integer("file_size").notNull(),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("order_attachments_order_id_file_path_key").on(table.orderId, table.filePath),
+  index("order_attachments_order_idx").on(table.orderId, table.createdAt, table.id),
+  foreignKey({
+    columns: [table.orderId],
+    foreignColumns: [orders.id],
+    name: "order_attachments_order_id_fkey",
+  }),
+]);
+
+export const adminProfiles = pgTable("admin_profiles", {
+  userId: varchar("user_id", { length: 128 }).primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  avatar: text("avatar"),
+  email: varchar("email", { length: 255 }),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
 });
 
 export const orderActionCommands = pgTable("order_action_commands", {
@@ -323,12 +396,16 @@ export const products = pgTable("products", {
 ]);
 
 // table aliases
+export const adminProfilesTable = adminProfiles;
 export const inventoryAllocationsTable = inventoryAllocations;
 export const inventoryBatchesTable = inventoryBatches;
 export const inventoryLedgerTable = inventoryLedger;
 export const orderActionCommandsTable = orderActionCommands;
+export const orderAttachmentsTable = orderAttachments;
 export const orderItemsTable = orderItems;
 export const orderSubmitCommandsTable = orderSubmitCommands;
 export const ordersTable = orders;
 export const productsTable = products;
 export const purchaseSettingsTable = purchaseSettings;
+export const supplyImportEventsTable = supplyImportEvents;
+export const userShippingAddressesTable = userShippingAddresses;

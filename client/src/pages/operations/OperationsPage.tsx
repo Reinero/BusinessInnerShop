@@ -46,6 +46,8 @@ import { Avatar, AvatarFallback, AvatarImage } from '@client/src/components/ui/a
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
 import { Skeleton } from '@client/src/components/ui/skeleton';
+import ProductManagementPanel from './ProductManagementPanel';
+import SupplyImportPanel from './SupplyImportPanel';
 
 const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
 
@@ -122,7 +124,15 @@ const OperationsPage = () => {
     }
     try {
       setUpdatingAdminId(userId);
-      const response = await purchase.addOperationsAdmin(userId);
+      const selectedName = typeof selectedAdmin.name === 'string'
+        ? selectedAdmin.name
+        : selectedAdmin.name?.zh_cn;
+      const response = await purchase.addOperationsAdmin({
+        userId,
+        name: selectedName,
+        avatar: selectedAdmin.avatar ?? null,
+        email: selectedAdmin.email ?? null,
+      });
       setAdmins(response.admins);
       setSelectedAdmin(null);
       toast.success('管理员已添加，权限将在其下次进入应用时生效');
@@ -241,6 +251,10 @@ const OperationsPage = () => {
           );
         })}
       </section>
+
+      <SupplyImportPanel onChanged={loadData} />
+
+      <ProductManagementPanel items={inventory.items} onChanged={loadData} />
 
       <section className="space-y-4">
         <div>

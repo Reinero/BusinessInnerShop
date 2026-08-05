@@ -4,17 +4,25 @@ import { axiosForBackend } from '@lark-apaas/client-toolkit/utils/getAxiosForBac
 
 import type {
   ApiErrorPayload,
+  AddOperationsAdminRequest,
+  AddOrderAttachmentRequest,
   CatalogResponse,
+  CommitSupplyImportRequest,
   InventoryOverviewResponse,
   OperationsAdminListResponse,
+  OperationsBaseSyncView,
   PurchaseIdentityListResponse,
   OrderAction,
   OrderActionResponse,
   OrderListResponse,
   OrderView,
+  ProductMutationRequest,
   ShippingInfoRequest,
+  ShippingAddressListResponse,
   SubmitOrderRequest,
   SubmitOrderResponse,
+  SupplyImportCommitResponse,
+  SupplyImportPreviewResponse,
 } from '@shared/api.interface';
 
 class PurchaseApiError extends Error {
@@ -115,12 +123,37 @@ export const listOperationsAdmins = async (): Promise<OperationsAdminListRespons
     method: 'GET',
   });
 
-export const addOperationsAdmin = async (userId: string): Promise<OperationsAdminListResponse> =>
+export const addOperationsAdmin = async (
+  payload: AddOperationsAdminRequest,
+): Promise<OperationsAdminListResponse> =>
   request<OperationsAdminListResponse>({
     url: '/api/purchase/operations/admins',
     method: 'POST',
-    data: { userId },
+    data: payload,
   });
+
+export const addOrderAttachment = async (
+  orderId: string,
+  payload: AddOrderAttachmentRequest,
+): Promise<OrderActionResponse> => request<OrderActionResponse>({
+  url: `/api/purchase/orders/${orderId}/attachments`,
+  method: 'POST',
+  data: payload,
+});
+
+export const listMyShippingAddresses = async (): Promise<ShippingAddressListResponse> =>
+  request<ShippingAddressListResponse>({
+    url: '/api/purchase/shipping-addresses/mine',
+    method: 'GET',
+  });
+
+export const removeOrderAttachment = async (
+  orderId: string,
+  attachmentId: string,
+): Promise<OrderActionResponse> => request<OrderActionResponse>({
+  url: `/api/purchase/orders/${orderId}/attachments/${attachmentId}`,
+  method: 'DELETE',
+});
 
 export const removeOperationsAdmin = async (userId: string): Promise<OperationsAdminListResponse> =>
   request<OperationsAdminListResponse>({
@@ -145,6 +178,46 @@ export const hardenAdminRole = async (): Promise<PurchaseIdentityListResponse> =
   request<PurchaseIdentityListResponse>({
     url: '/api/purchase/operations/admins/harden', method: 'POST',
   });
+
+export const createProduct = async (
+  payload: ProductMutationRequest,
+): Promise<InventoryOverviewResponse> => request<InventoryOverviewResponse>({
+  url: '/api/purchase/operations/products', method: 'POST', data: payload,
+});
+
+export const updateProduct = async (
+  productId: string,
+  payload: ProductMutationRequest,
+): Promise<InventoryOverviewResponse> => request<InventoryOverviewResponse>({
+  url: `/api/purchase/operations/products/${productId}`, method: 'PUT', data: payload,
+});
+
+export const deactivateProduct = async (
+  productId: string,
+): Promise<InventoryOverviewResponse> => request<InventoryOverviewResponse>({
+  url: `/api/purchase/operations/products/${productId}`, method: 'DELETE',
+});
+
+export const previewSupplyImport = async (
+  file: File,
+): Promise<SupplyImportPreviewResponse> => {
+  const data = new FormData();
+  data.append('file', file);
+  return request<SupplyImportPreviewResponse>({
+    url: '/api/purchase/operations/supply-import/preview',
+    method: 'POST',
+    data,
+  });
+};
+
+export const commitSupplyImport = async (
+  payload: CommitSupplyImportRequest,
+): Promise<SupplyImportCommitResponse> => request<SupplyImportCommitResponse>({
+  url: '/api/purchase/operations/supply-import/commit', method: 'POST', data: payload,
+});
+
+export const getOperationsBaseSync = async (): Promise<OperationsBaseSyncView> =>
+  request<OperationsBaseSyncView>({ url: '/api/purchase/operations/base-sync', method: 'GET' });
 
 export const performOperationsAction = async (
   orderId: string,

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
-import { MapPin, PackageOpen, Pencil, Phone, RefreshCw, RotateCcw } from 'lucide-react';
+import { FileText, MapPin, PackageOpen, Paperclip, Pencil, Phone, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import type { OrderStatus, OrderView } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
+import { uploadFile } from '@client/src/components/business-ui/api/files/service';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,6 +47,8 @@ const MyOrdersPage = () => {
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [cancellingId, setCancellingId] = useState<string>('');
+  const [uploadingId, setUploadingId] = useState<string>('');
+  const [removingAttachmentId, setRemovingAttachmentId] = useState<string>('');
 
   const loadOrders = async (): Promise<void> => {
     try {
@@ -73,6 +76,48 @@ const MyOrdersPage = () => {
       toast.error(error instanceof Error ? error.message : '取消失败');
     } finally {
       setCancellingId('');
+    }
+  };
+
+  const addAttachment = async (orderId: string, file: File | undefined): Promise<void> => {
+    if (!file) return;
+    if (!/^(image\/(png|jpeg|webp)|application\/pdf)$/iu.test(file.type)) {
+      toast.error('付款附件仅支持 PNG、JPG、WebP 或 PDF');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('单个付款附件不能超过 10MB');
+      return;
+    }
+    try {
+      setUploadingId(orderId);
+      const uploaded = await uploadFile(file);
+      const response = await purchase.addOrderAttachment(orderId, {
+        bucketId: uploaded.bucketId,
+        filePath: uploaded.filePath,
+        fileName: file.name,
+        mimeType: file.type,
+        fileSize: file.size,
+      });
+      setOrders((current) => current.map((order) => order.id === orderId ? response.order : order));
+      toast.success('付款附件已上传');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '附件上传失败');
+    } finally {
+      setUploadingId('');
+    }
+  };
+
+  const removeAttachment = async (orderId: string, attachmentId: string): Promise<void> => {
+    try {
+      setRemovingAttachmentId(attachmentId);
+      const response = await purchase.removeOrderAttachment(orderId, attachmentId);
+      setOrders((current) => current.map((order) => order.id === orderId ? response.order : order));
+      toast.success('附件已删除');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '附件删除失败');
+    } finally {
+      setRemovingAttachmentId('');
     }
   };
 
@@ -138,6 +183,48 @@ const MyOrdersPage = () => {
                       </div>
                     ) : (
                       <p className="font-medium text-warning">收货信息待登记，管理员暂不能确认订单。</p>
+                    )}
+                  </div>
+                  <div className="space-y-3 rounded-xl border p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="flex items-center gap-2 font-medium"><Paperclip className="size-4 text-[#0797a3]" />付款附件</p>
+                        <p className="mt-1 text-xs text-muted-foreground">支持付款截图或 PDF，单个不超过 10MB，最多 5 个；导出供货 Excel 时会附在本订单行。</p>
+                      </div>
+                      {order.status !== 'CANCELLED' && (
+                        <label>
+                          <input
+                            className="hidden"
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,application/pdf"
+                            disabled={uploadingId === order.id || order.attachments.length >= 5}
+                            onChange={(event) => {
+                              void addAttachment(order.id, event.target.files?.[0]);
+                              event.target.value = '';
+                            }}
+                          />
+                          <Button asChild type="button" size="sm" variant="outline" disabled={uploadingId === order.id || order.attachments.length >= 5}>
+                            <span><Upload />{uploadingId === order.id ? '上传中…' : '上传付款凭证'}</span>
+                          </Button>
+                        </label>
+                      )}
+                    </div>
+                    {order.attachments.length > 0 ? (
+                      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                        {order.attachments.map((attachment) => (
+                          <div key={attachment.id} className="flex min-w-0 items-center gap-3 rounded-lg bg-muted/40 p-2.5">
+                            {attachment.mimeType.startsWith('image/') ? (
+                              <img className="size-11 shrink-0 rounded-md object-cover" src={attachment.url} alt={attachment.fileName} />
+                            ) : (
+                              <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-white"><FileText className="size-5 text-[#0797a3]" /></span>
+                            )}
+                            <a className="min-w-0 flex-1 truncate text-sm font-medium hover:underline" href={attachment.url} target="_blank" rel="noreferrer">{attachment.fileName}</a>
+                            <Button type="button" size="icon" variant="ghost" aria-label={`删除附件${attachment.fileName}`} disabled={removingAttachmentId === attachment.id} onClick={() => void removeAttachment(order.id, attachment.id)}><Trash2 className="size-4" /></Button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">尚未上传付款附件。</p>
                     )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">

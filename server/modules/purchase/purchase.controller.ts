@@ -1,4 +1,18 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  BadRequestException,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Req,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { CanRole, NeedLogin } from '@lark-apaas/fullstack-nestjs-core';
 import type { Request, Response } from 'express';
 
@@ -6,17 +20,24 @@ import type {
   CatalogResponse,
   InventoryOverviewResponse,
   AddOperationsAdminRequest,
+  AddOrderAttachmentRequest,
+  CommitSupplyImportRequest,
   OperationsAdminListResponse,
+  OperationsBaseSyncView,
   PurchaseIdentityListResponse,
   OrderActionRequest,
   OrderActionResponse,
   OrderListResponse,
   OrderView,
+  ProductMutationRequest,
   ShippingInfoRequest,
+  ShippingAddressListResponse,
+  SupplyImportCommitResponse,
+  SupplyImportPreviewResponse,
   SubmitOrderRequest,
   SubmitOrderResponse,
 } from '@shared/api.interface';
-import { PurchaseService } from './purchase.service';
+import { PurchaseService, type UploadedSpreadsheet } from './purchase.service';
 
 @Controller('api/purchase')
 export class PurchaseController {
@@ -86,12 +107,42 @@ export class PurchaseController {
   }
 
   @NeedLogin()
+  @Get('shipping-addresses/mine')
+  async listMyShippingAddresses(@Req() req: Request): Promise<ShippingAddressListResponse> {
+    return this.purchaseService.listMyShippingAddresses(req.userContext.userId);
+  }
+
+  @NeedLogin()
   @CanRole(['purchase_ops_admin'])
   @Post('operations/admins')
   async addOperationsAdmin(
     @Body() body: AddOperationsAdminRequest,
   ): Promise<OperationsAdminListResponse> {
-    return this.purchaseService.addOperationsAdmin(body.userId);
+    return this.purchaseService.addOperationsAdmin(body);
+  }
+
+  @NeedLogin()
+  @Post('orders/:id/attachments')
+  async addOrderAttachment(
+    @Param('id') orderId: string,
+    @Req() req: Request,
+    @Body() body: AddOrderAttachmentRequest,
+  ): Promise<OrderActionResponse> {
+    return this.purchaseService.addOrderAttachment(orderId, req.userContext.userId, body);
+  }
+
+  @NeedLogin()
+  @Delete('orders/:id/attachments/:attachmentId')
+  async removeOrderAttachment(
+    @Param('id') orderId: string,
+    @Param('attachmentId') attachmentId: string,
+    @Req() req: Request,
+  ): Promise<OrderActionResponse> {
+    return this.purchaseService.removeOrderAttachment(
+      orderId,
+      attachmentId,
+      req.userContext.userId,
+    );
   }
 
   @NeedLogin()
@@ -151,6 +202,68 @@ export class PurchaseController {
   @Get('operations/inventory')
   async getInventoryOverview(): Promise<InventoryOverviewResponse> {
     return this.purchaseService.getInventoryOverview();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/products')
+  async createProduct(
+    @Body() body: ProductMutationRequest,
+  ): Promise<InventoryOverviewResponse> {
+    return this.purchaseService.createProduct(body);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Put('operations/products/:id')
+  async updateProduct(
+    @Param('id') productId: string,
+    @Body() body: ProductMutationRequest,
+  ): Promise<InventoryOverviewResponse> {
+    return this.purchaseService.updateProduct(productId, body);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Delete('operations/products/:id')
+  async deactivateProduct(
+    @Param('id') productId: string,
+  ): Promise<InventoryOverviewResponse> {
+    return this.purchaseService.deactivateProduct(productId);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/supply-import/preview')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  async previewSupplyImport(
+    @UploadedFile() file: UploadedSpreadsheet | undefined,
+  ): Promise<SupplyImportPreviewResponse> {
+    if (!file) {
+      throw new BadRequestException('请选择需要导入的 Excel 文件');
+    }
+    return this.purchaseService.previewSupplyImport(file);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/supply-import/commit')
+  async commitSupplyImport(
+    @Req() req: Request,
+    @Body() body: CommitSupplyImportRequest,
+  ): Promise<SupplyImportCommitResponse> {
+    return this.purchaseService.commitSupplyImport(
+      req.userContext.userId,
+      req.userContext.userName,
+      body,
+    );
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Get('operations/base-sync')
+  getOperationsBaseSync(): OperationsBaseSyncView {
+    return this.purchaseService.getOperationsBaseSync();
   }
 
   @NeedLogin()
