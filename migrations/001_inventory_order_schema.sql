@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS inventory_batches (
   source_row integer NOT NULL UNIQUE,
   production_date date,
   expiry_date date,
+  is_active boolean NOT NULL DEFAULT true,
   initial_qty integer NOT NULL CHECK (initial_qty >= 0),
   available_qty integer NOT NULL CHECK (available_qty >= 0),
   reserved_qty integer NOT NULL DEFAULT 0 CHECK (reserved_qty >= 0),
@@ -247,13 +248,17 @@ BEGIN
     PERFORM 1
     FROM inventory_batches b
     WHERE b.product_id = v_item.id
+      AND b.is_active = true
+      AND (b.expiry_date IS NULL OR b.expiry_date >= CURRENT_DATE)
     ORDER BY b.expiry_date NULLS LAST, b.production_date NULLS LAST, b.id
     FOR UPDATE;
 
     SELECT coalesce(sum(b.available_qty), 0)::integer
     INTO v_available
     FROM inventory_batches b
-    WHERE b.product_id = v_item.id;
+    WHERE b.product_id = v_item.id
+      AND b.is_active = true
+      AND (b.expiry_date IS NULL OR b.expiry_date >= CURRENT_DATE);
 
     IF v_available < v_item.quantity THEN
       RAISE EXCEPTION USING
@@ -364,6 +369,8 @@ BEGIN
       FROM inventory_batches b
       WHERE b.product_id = v_item.id
         AND b.available_qty > 0
+        AND b.is_active = true
+        AND (b.expiry_date IS NULL OR b.expiry_date >= CURRENT_DATE)
       ORDER BY b.expiry_date NULLS LAST, b.production_date NULLS LAST, b.id
       FOR UPDATE
     LOOP
@@ -617,4 +624,3 @@ CREATE TRIGGER order_action_commands_process_trigger
 BEFORE INSERT ON order_action_commands
 FOR EACH ROW
 EXECUTE FUNCTION process_order_action_command();
-

@@ -217,6 +217,24 @@ export const updateProduct = async (
   url: `/api/purchase/operations/products/${productId}`, method: 'PUT', data: payload,
 });
 
+export const updateProductBatch = async (
+  productId: string,
+  batchId: string,
+  payload: ProductMutationRequest,
+): Promise<InventoryOverviewResponse> => request<InventoryOverviewResponse>({
+  url: `/api/purchase/operations/products/${productId}/batches/${batchId}`,
+  method: 'PUT',
+  data: payload,
+});
+
+export const deactivateProductBatch = async (
+  productId: string,
+  batchId: string,
+): Promise<InventoryOverviewResponse> => request<InventoryOverviewResponse>({
+  url: `/api/purchase/operations/products/${productId}/batches/${batchId}`,
+  method: 'DELETE',
+});
+
 export const deactivateProduct = async (
   productId: string,
 ): Promise<InventoryOverviewResponse> => request<InventoryOverviewResponse>({

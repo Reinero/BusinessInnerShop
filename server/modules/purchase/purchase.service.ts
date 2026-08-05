@@ -30,6 +30,7 @@ import {
   type AddOperationsAdminRequest,
   type AddOrderAttachmentRequest,
   type CommitSupplyImportRequest,
+  type InventoryBatchOverviewItem,
   type InventoryOverviewItem,
   type InventoryOverviewResponse,
   type OperationsAdminListResponse,
@@ -100,6 +101,30 @@ interface InventoryAggregateRow extends CatalogAggregateRow {
   initialQty: string | null;
   reservedQty: string | null;
   soldQty: string | null;
+}
+
+interface InventoryBatchRow {
+  id: string;
+  skuCode: string;
+  barcode: string | null;
+  styleCode: string | null;
+  name: string;
+  specification: string;
+  category: string;
+  priceCents: number;
+  isSample: boolean;
+  productIsActive: boolean;
+  batchId: string;
+  batchCode: string;
+  sourceRow: number;
+  productionDate: string | null;
+  expiryDate: string | null;
+  initialQty: number;
+  availableQty: number;
+  reservedQty: number;
+  soldQty: number;
+  batchIsActive: boolean;
+  isExpired: boolean;
 }
 
 @Injectable()
@@ -383,7 +408,11 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         isActive: products.isActive,
       })
       .from(products)
-      .leftJoin(inventoryBatches, eq(inventoryBatches.productId, products.id))
+      .innerJoin(inventoryBatches, and(
+        eq(inventoryBatches.productId, products.id),
+        eq(inventoryBatches.isActive, true),
+        sql`(${inventoryBatches.expiryDate} IS NULL OR ${inventoryBatches.expiryDate} >= CURRENT_DATE)`,
+      ))
       .where(eq(products.isActive, true))
       .groupBy(
         products.id,
@@ -751,7 +780,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getInventoryOverview(): Promise<InventoryOverviewResponse> {
-    const rows: InventoryAggregateRow[] = await this.db
+    const [rows, batchRows]: [InventoryAggregateRow[], InventoryBatchRow[]] = await Promise.all([
+      this.db
       .select({
         id: products.id,
         skuCode: products.skuCode,
@@ -784,7 +814,33 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         products.isSample,
         products.isActive,
       )
-      .orderBy(asc(products.category), asc(products.name));
+      .orderBy(asc(products.category), asc(products.name)),
+      this.db.select({
+        id: products.id,
+        skuCode: products.skuCode,
+        barcode: products.barcode,
+        styleCode: products.styleCode,
+        name: products.name,
+        specification: products.specification,
+        category: products.category,
+        priceCents: products.priceCents,
+        isSample: products.isSample,
+        productIsActive: products.isActive,
+        batchId: inventoryBatches.id,
+        batchCode: inventoryBatches.batchCode,
+        sourceRow: inventoryBatches.sourceRow,
+        productionDate: inventoryBatches.productionDate,
+        expiryDate: inventoryBatches.expiryDate,
+        initialQty: inventoryBatches.initialQty,
+        availableQty: inventoryBatches.availableQty,
+        reservedQty: inventoryBatches.reservedQty,
+        soldQty: inventoryBatches.soldQty,
+        batchIsActive: inventoryBatches.isActive,
+        isExpired: sql<boolean>`${inventoryBatches.expiryDate} IS NOT NULL AND ${inventoryBatches.expiryDate} < CURRENT_DATE`,
+      }).from(inventoryBatches)
+        .innerJoin(products, eq(products.id, inventoryBatches.productId))
+        .orderBy(asc(products.category), asc(products.name), asc(inventoryBatches.expiryDate), asc(inventoryBatches.id)),
+    ]);
 
     const items: InventoryOverviewItem[] = rows.map((row: InventoryAggregateRow) => ({
       id: row.id,
@@ -804,15 +860,48 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       batchCount: Number(row.batchCount),
       isActive: row.isActive,
     }));
+    const batches: InventoryBatchOverviewItem[] = batchRows.map((row: InventoryBatchRow) => {
+      const isSellable = row.productIsActive && row.batchIsActive && !row.isExpired;
+      return {
+        id: row.id,
+        skuCode: row.skuCode,
+        barcode: row.barcode,
+        styleCode: row.styleCode,
+        name: row.name,
+        specification: row.specification,
+        category: row.category,
+        priceCents: row.priceCents,
+        isSample: row.isSample,
+        availableQty: row.availableQty,
+        nearestExpiryDate: row.expiryDate,
+        batchCount: 1,
+        isActive: isSellable,
+        batchId: row.batchId,
+        batchCode: row.batchCode,
+        sourceRow: row.sourceRow,
+        productionDate: row.productionDate,
+        expiryDate: row.expiryDate,
+        initialQty: row.initialQty,
+        reservedQty: row.reservedQty,
+        soldQty: row.soldQty,
+        productIsActive: row.productIsActive,
+        batchIsActive: row.batchIsActive,
+        isExpired: row.isExpired,
+        isSellable,
+      };
+    });
 
     return {
       items,
+      batches,
       totalInitialQty: items.reduce(
         (total: number, item: InventoryOverviewItem) => total + item.initialQty,
         0,
       ),
-      totalAvailableQty: items.reduce(
-        (total: number, item: InventoryOverviewItem) => total + item.availableQty,
+      totalAvailableQty: batches.reduce(
+        (total: number, item: InventoryBatchOverviewItem) => (
+          total + (item.isSellable ? item.availableQty : 0)
+        ),
         0,
       ),
       totalReservedQty: items.reduce(
@@ -828,34 +917,49 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
 
   async createProduct(input: ProductMutationRequest): Promise<InventoryOverviewResponse> {
     const product = this.normalizeProductMutation(input, true);
+    if (!product.expiryDate) throw new BadRequestException('新增商品批次必须填写有效期至');
     try {
       await this.db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('employee-purchase-inventory-import'))`);
-        const createdRows = await tx.insert(products).values({
-          skuCode: product.skuCode,
-          barcode: product.barcode,
-          styleCode: product.styleCode,
-          name: product.name,
-          specification: product.specification,
-          category: product.category,
-          priceCents: product.priceCents,
-          isSample: product.isSample,
-          isActive: product.isActive,
-        }).returning();
-        const created = createdRows[0];
-        if (!created) throw new ConflictException('商品创建失败');
-        if ((product.initialQuantity ?? 0) > 0) {
-          const sourceRow = await this.nextInventorySourceRow(tx);
-          await tx.insert(inventoryBatches).values({
-            productId: created.id,
-            batchCode: this.buildBatchCode('MANUAL'),
-            sourceRow,
-            productionDate: product.productionDate,
-            expiryDate: product.expiryDate,
-            initialQty: product.initialQuantity ?? 0,
-            availableQty: product.initialQuantity ?? 0,
-          });
+        const existingRows = await tx.select().from(products)
+          .where(eq(products.skuCode, product.skuCode)).limit(1);
+        let targetProduct = existingRows[0];
+        if (!targetProduct) {
+          const createdRows = await tx.insert(products).values({
+            skuCode: product.skuCode,
+            barcode: product.barcode,
+            styleCode: product.styleCode,
+            name: product.name,
+            specification: product.specification,
+            category: product.category,
+            priceCents: product.priceCents,
+            isSample: product.isSample,
+            isActive: true,
+          }).returning();
+          targetProduct = createdRows[0];
+          if (!targetProduct) throw new ConflictException('商品创建失败');
+        } else {
+          const duplicate = await tx.select({ id: inventoryBatches.id }).from(inventoryBatches)
+            .where(and(
+              eq(inventoryBatches.productId, targetProduct.id),
+              sql`${inventoryBatches.productionDate} IS NOT DISTINCT FROM ${product.productionDate}`,
+              sql`${inventoryBatches.expiryDate} IS NOT DISTINCT FROM ${product.expiryDate}`,
+            )).limit(1);
+          if (duplicate[0]) {
+            throw new ConflictException('相同商品编码、生产日期和有效期的批次已存在，请编辑原批次');
+          }
         }
+        const sourceRow = await this.nextInventorySourceRow(tx);
+        await tx.insert(inventoryBatches).values({
+          productId: targetProduct.id,
+          batchCode: this.buildBatchCode('MANUAL'),
+          sourceRow,
+          productionDate: product.productionDate,
+          expiryDate: product.expiryDate,
+          isActive: product.batchIsActive !== false,
+          initialQty: product.initialQuantity ?? 0,
+          availableQty: product.initialQuantity ?? 0,
+        });
       });
     } catch (error: unknown) {
       if (error instanceof BadRequestException || error instanceof ConflictException) throw error;
@@ -885,6 +989,75 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       updatedAt: new Date(),
     }).where(eq(products.id, productId)).returning();
     if (!updated[0]) throw new NotFoundException('商品不存在');
+    await this.syncInventoryToBase();
+    return this.getInventoryOverview();
+  }
+
+  async updateProductBatch(
+    productId: string,
+    batchId: string,
+    input: ProductMutationRequest,
+  ): Promise<InventoryOverviewResponse> {
+    const product = this.normalizeProductMutation(input, false);
+    if (!product.expiryDate) throw new BadRequestException('商品批次必须填写有效期至');
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('employee-purchase-inventory-import'))`);
+      const batchRows = await tx.select().from(inventoryBatches).where(and(
+        eq(inventoryBatches.id, batchId),
+        eq(inventoryBatches.productId, productId),
+      )).limit(1);
+      if (!batchRows[0]) throw new NotFoundException('商品批次不存在');
+      const duplicate = await tx.select({ id: inventoryBatches.id }).from(inventoryBatches)
+        .where(and(
+          eq(inventoryBatches.productId, productId),
+          ne(inventoryBatches.id, batchId),
+          sql`${inventoryBatches.productionDate} IS NOT DISTINCT FROM ${product.productionDate}`,
+          sql`${inventoryBatches.expiryDate} IS NOT DISTINCT FROM ${product.expiryDate}`,
+        )).limit(1);
+      if (duplicate[0]) {
+        throw new ConflictException('修改后的生产日期和有效期与已有批次重复');
+      }
+      const updatedProducts = await tx.update(products).set({
+        skuCode: product.skuCode,
+        barcode: product.barcode,
+        styleCode: product.styleCode,
+        name: product.name,
+        specification: product.specification,
+        category: product.category,
+        priceCents: product.priceCents,
+        isSample: product.isSample,
+        isActive: true,
+        updatedAt: new Date(),
+      }).where(eq(products.id, productId)).returning({ id: products.id });
+      if (!updatedProducts[0]) throw new NotFoundException('商品不存在');
+      await tx.update(inventoryBatches).set({
+        productionDate: product.productionDate,
+        expiryDate: product.expiryDate,
+        isActive: product.batchIsActive !== false,
+        version: batchRows[0].version + 1,
+        updatedAt: new Date(),
+      }).where(eq(inventoryBatches.id, batchId));
+    });
+    await this.syncInventoryToBase();
+    return this.getInventoryOverview();
+  }
+
+  async deactivateProductBatch(
+    productId: string,
+    batchId: string,
+  ): Promise<InventoryOverviewResponse> {
+    const batchRows = await this.db.select().from(inventoryBatches).where(and(
+      eq(inventoryBatches.id, batchId),
+      eq(inventoryBatches.productId, productId),
+    )).limit(1);
+    const batch = batchRows[0];
+    if (!batch) throw new NotFoundException('商品批次不存在');
+    if (batch.reservedQty > 0) throw new ConflictException('该批次存在订单预留，须先处理相关订单');
+    await this.db.update(inventoryBatches).set({
+      isActive: false,
+      version: batch.version + 1,
+      updatedAt: new Date(),
+    }).where(eq(inventoryBatches.id, batchId));
     await this.syncInventoryToBase();
     return this.getInventoryOverview();
   }
@@ -936,7 +1109,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       this.batchMatchKey(batch.productId, batch.productionDate, batch.expiryDate),
       batch,
     ]));
-    const seenSkus = new Set<string>();
+    const seenBatchKeys = new Set<string>();
     const rows: SupplyImportRow[] = [];
     for (let index = headerIndex + 1; index < rawRows.length; index += 1) {
       const raw = rawRows[index] ?? [];
@@ -952,11 +1125,13 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       }
       const productionDate = this.normalizeExcelDate(raw[6], index + 1);
       const expiryDate = this.normalizeExcelDate(raw[7], index + 1);
+      if (!expiryDate) throw new BadRequestException(`Excel 第 ${index + 1} 行缺少“有效期至”`);
       const existing = productBySku.get(skuCode);
-      const duplicate = Boolean(existing) || seenSkus.has(skuCode);
       const matchingBatch = existing
         ? batchByKey.get(this.batchMatchKey(existing.id, productionDate, expiryDate))
         : undefined;
+      const importBatchKey = `${skuCode}|${productionDate ?? ''}|${expiryDate}`;
+      const duplicate = Boolean(matchingBatch) || seenBatchKeys.has(importBatchKey);
       const digest = createHash('sha256')
         .update(JSON.stringify([index + 1, skuCode, productionDate, expiryDate, quantity]))
         .digest('hex')
@@ -979,7 +1154,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         existingProductName: existing?.name ?? null,
         matchingBatchId: matchingBatch?.id ?? null,
       });
-      seenSkus.add(skuCode);
+      seenBatchKeys.add(importBatchKey);
     }
     if (rows.length === 0) throw new BadRequestException('Excel 中没有商品数据');
     if (rows.length > 1000) throw new BadRequestException('单次最多导入 1000 行');
@@ -1068,6 +1243,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
           const updated = await tx.update(inventoryBatches).set({
             initialQty: row.quantity + batch.reservedQty + batch.soldQty,
             availableQty: row.quantity,
+            isActive: true,
             version: batch.version + 1,
             updatedAt: new Date(),
           }).where(eq(inventoryBatches.id, batch.id)).returning();
@@ -1080,6 +1256,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
             sourceRow: nextSourceRow,
             productionDate: row.productionDate,
             expiryDate: row.expiryDate,
+            isActive: true,
             initialQty: row.quantity,
             availableQty: row.quantity,
           }).returning();
@@ -1202,6 +1379,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       initialQuantity: includeInitialQuantity ? Number(input?.initialQuantity ?? 0) : undefined,
       productionDate: this.normalizeOptionalDate(input?.productionDate),
       expiryDate: this.normalizeOptionalDate(input?.expiryDate),
+      batchIsActive: input?.batchIsActive !== false,
     };
     if (!/^[A-Za-z0-9_-]{1,64}$/u.test(product.skuCode)) {
       throw new BadRequestException('商品编码仅支持字母、数字、下划线和短横线，最长 64 位');
@@ -1265,7 +1443,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     if (!row.importKey || !Number.isInteger(row.rowNumber) || row.rowNumber < 1
       || !/^[A-Za-z0-9_-]{1,64}$/u.test(row.skuCode) || !row.name
       || !Number.isInteger(row.quantity) || row.quantity < 0
-      || !Number.isInteger(row.priceCents) || row.priceCents < 0 || !row.category) {
+      || !Number.isInteger(row.priceCents) || row.priceCents < 0 || !row.category
+      || !row.expiryDate) {
       throw new BadRequestException(`Excel 第 ${row.rowNumber || '?'} 行数据无效`);
     }
     return row;

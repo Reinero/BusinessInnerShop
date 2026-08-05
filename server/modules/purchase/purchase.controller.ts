@@ -261,6 +261,27 @@ export class PurchaseController {
 
   @NeedLogin()
   @CanRole(['purchase_ops_admin'])
+  @Put('operations/products/:id/batches/:batchId')
+  async updateProductBatch(
+    @Param('id') productId: string,
+    @Param('batchId') batchId: string,
+    @Body() body: ProductMutationRequest,
+  ): Promise<InventoryOverviewResponse> {
+    return this.purchaseService.updateProductBatch(productId, batchId, body);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Delete('operations/products/:id/batches/:batchId')
+  async deactivateProductBatch(
+    @Param('id') productId: string,
+    @Param('batchId') batchId: string,
+  ): Promise<InventoryOverviewResponse> {
+    return this.purchaseService.deactivateProductBatch(productId, batchId);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
   @Delete('operations/products/:id')
   async deactivateProduct(
     @Param('id') productId: string,
