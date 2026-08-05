@@ -41,6 +41,7 @@ flowchart LR
 - 商品与批次种子：`migrations/002_inventory_seed.sql`
 - 收货信息与管理员能力：`migrations/003_shipping_admin_export.sql`
 - 供货导入、付款附件、管理员资料与个人地址簿：`migrations/004_operations_supply_attachments.sql`
+- 历史订单地址去重归档：`migrations/005_shipping_address_backfill.sql`
 - 基线：111 个 SKU、158 个批次、48,226 件库存。
 
 ## 本地开发
