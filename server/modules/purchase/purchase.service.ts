@@ -52,6 +52,7 @@ import {
   type SupplyImportRow,
   type SubmitOrderRequest,
   type SubmitOrderResponse,
+  type SyncOperationsAdminProfilesRequest,
 } from '@shared/api.interface';
 import {
   adminProfiles,
@@ -301,6 +302,48 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     return this.listOperationsAdmins();
   }
 
+  async syncOperationsAdminProfiles(
+    input: SyncOperationsAdminProfilesRequest,
+  ): Promise<OperationsAdminListResponse> {
+    const requestedProfiles = Array.isArray(input?.admins) ? input.admins.slice(0, 200) : [];
+    if (requestedProfiles.length === 0) return this.listOperationsAdmins();
+    const roleMembers = await this.authorizationSDK.members.list('purchase_ops_admin', {
+      type: 'User',
+      page: 1,
+      pageSize: 200,
+    });
+    const roleUserIds = new Set(
+      (roleMembers.members.userList ?? [])
+        .map((user: UserSimpleDTO) => user.userID ?? user.miaodaUserID ?? '')
+        .filter(Boolean),
+    );
+    const validProfiles = requestedProfiles.map((profile) => ({
+      userId: String(profile.userId ?? '').trim(),
+      name: String(profile.name ?? '').trim(),
+      avatar: profile.avatar ?? null,
+      email: profile.email ?? null,
+    })).filter((profile) => (
+      roleUserIds.has(profile.userId)
+      && Boolean(profile.name)
+      && profile.name !== '未命名员工'
+    ));
+    await Promise.all(validProfiles.map((profile) => this.db.insert(adminProfiles).values({
+      userId: profile.userId,
+      name: profile.name,
+      avatar: profile.avatar,
+      email: profile.email,
+    }).onConflictDoUpdate({
+      target: adminProfiles.userId,
+      set: {
+        name: profile.name,
+        avatar: profile.avatar,
+        email: profile.email,
+        updatedAt: new Date(),
+      },
+    })));
+    return this.listOperationsAdmins();
+  }
+
   async removeOperationsAdmin(
     actorId: string,
     targetUserIdInput: string,
@@ -398,15 +441,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   ): Promise<SubmitOrderResponse> {
     const items: CartItemInput[] = this.normalizeItems(request.items);
     const idempotencyKey: string = this.validateIdempotencyKey(request.idempotencyKey);
-    const paymentAttachment = await this.validateOrderAttachmentInput(request.paymentAttachment);
     const requestHash: string = createHash('sha256')
-      .update(JSON.stringify({
-        items,
-        paymentAttachment: {
-          bucketId: paymentAttachment.bucketId,
-          filePath: paymentAttachment.filePath,
-        },
-      }))
+      .update(JSON.stringify({ items }))
       .digest('hex');
 
     const existingRows: OrderRow[] = await this.db
@@ -438,13 +474,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         const order = createdRows[0];
         if (!order) throw new ConflictException('订单提交结果尚未生成，请稍后重试');
         if (order.requestHash !== requestHash) {
-          throw new ConflictException('同一幂等键不能提交不同的购物车或付款附件');
+          throw new ConflictException('同一幂等键不能提交不同的购物车');
         }
-        await tx.insert(orderAttachments).values({
-          orderId: order.id,
-          uploaderId: buyerId,
-          ...paymentAttachment,
-        }).onConflictDoNothing();
         return order;
       });
     } catch (error: unknown) {
@@ -495,6 +526,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         eq(orders.id, orderId),
         eq(orders.buyerId, buyerId),
         inArray(orders.status, ['SUBMITTED', 'CONFIRMED']),
+        sql`EXISTS (SELECT 1 FROM ${orderAttachments} WHERE ${orderAttachments.orderId} = ${orders.id})`,
         sql`(${orders.shippingInfoCompletedAt} IS NOT NULL OR ${orders.createdAt} + INTERVAL '15 minutes' > CURRENT_TIMESTAMP)`,
       ))
       .returning();
@@ -505,14 +537,18 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         .where(and(eq(orders.id, orderId), eq(orders.buyerId, buyerId)))
         .limit(1);
       if (!ownedRows[0]) throw new NotFoundException('订单不存在');
+      const attachmentCount = await this.db.select({ value: count(orderAttachments.id) })
+        .from(orderAttachments)
+        .where(eq(orderAttachments.orderId, orderId));
+      if (Number(attachmentCount[0]?.value ?? 0) === 0) {
+        throw new BadRequestException('请先上传付款截图，再完成收货信息登记');
+      }
       if (ownedRows[0].status === 'CANCELLED' && !ownedRows[0].shippingInfoCompletedAt) {
         throw new ConflictException('已超过 15 分钟填写时限，订单已自动取消并恢复库存');
       }
       throw new ConflictException('订单已进入配货阶段，收货信息不能再修改');
     }
-    const addressHash = createHash('sha256')
-      .update(JSON.stringify(shippingInfo))
-      .digest('hex');
+    const addressHash = this.shippingAddressHash(shippingInfo);
     await this.db.insert(userShippingAddresses).values({
       userId: buyerId,
       addressHash,
@@ -533,6 +569,69 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   async listMyShippingAddresses(buyerId: string): Promise<ShippingAddressListResponse> {
+    return this.getShippingAddressList(buyerId);
+  }
+
+  async updateMyShippingAddress(
+    buyerId: string,
+    addressId: string,
+    input: ShippingInfoRequest,
+  ): Promise<ShippingAddressListResponse> {
+    const shippingInfo = this.normalizeShippingInfo(input);
+    const addressHash = this.shippingAddressHash(shippingInfo);
+    await this.db.transaction(async (tx) => {
+      const ownedRows = await tx.select().from(userShippingAddresses).where(and(
+        eq(userShippingAddresses.id, addressId),
+        eq(userShippingAddresses.userId, buyerId),
+      )).limit(1);
+      const owned = ownedRows[0];
+      if (!owned) throw new NotFoundException('收货地址不存在');
+
+      const duplicateRows = await tx.select().from(userShippingAddresses).where(and(
+        eq(userShippingAddresses.userId, buyerId),
+        eq(userShippingAddresses.addressHash, addressHash),
+        ne(userShippingAddresses.id, addressId),
+      )).limit(1);
+      const duplicate = duplicateRows[0];
+      if (duplicate) {
+        await tx.update(userShippingAddresses).set({
+          useCount: sql`${userShippingAddresses.useCount} + ${owned.useCount}`,
+          lastUsedAt: new Date(),
+        }).where(eq(userShippingAddresses.id, duplicate.id));
+        await tx.delete(userShippingAddresses).where(eq(userShippingAddresses.id, owned.id));
+        return;
+      }
+
+      await tx.update(userShippingAddresses).set({
+        addressHash,
+        recipientName: shippingInfo.recipientName,
+        mobile: shippingInfo.mobile,
+        province: shippingInfo.province,
+        city: shippingInfo.city,
+        district: shippingInfo.district,
+        addressDetail: shippingInfo.addressDetail,
+        lastUsedAt: new Date(),
+      }).where(and(
+        eq(userShippingAddresses.id, addressId),
+        eq(userShippingAddresses.userId, buyerId),
+      ));
+    });
+    return this.getShippingAddressList(buyerId);
+  }
+
+  async deleteMyShippingAddress(
+    buyerId: string,
+    addressId: string,
+  ): Promise<ShippingAddressListResponse> {
+    const removed = await this.db.delete(userShippingAddresses).where(and(
+      eq(userShippingAddresses.id, addressId),
+      eq(userShippingAddresses.userId, buyerId),
+    )).returning({ id: userShippingAddresses.id });
+    if (!removed[0]) throw new NotFoundException('收货地址不存在');
+    return this.getShippingAddressList(buyerId);
+  }
+
+  private async getShippingAddressList(buyerId: string): Promise<ShippingAddressListResponse> {
     const rows = await this.db.select().from(userShippingAddresses)
       .where(eq(userShippingAddresses.userId, buyerId))
       .orderBy(desc(userShippingAddresses.lastUsedAt), desc(userShippingAddresses.id))
@@ -580,16 +679,27 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     attachmentId: string,
     buyerId: string,
   ): Promise<OrderActionResponse> {
-    const owned = await this.db.select().from(orders).where(and(
-      eq(orders.id, orderId),
-      eq(orders.buyerId, buyerId),
-    )).limit(1);
-    if (!owned[0]) throw new NotFoundException('订单不存在');
-    const removed = await this.db.delete(orderAttachments).where(and(
-      eq(orderAttachments.id, attachmentId),
-      eq(orderAttachments.orderId, orderId),
-      eq(orderAttachments.uploaderId, buyerId),
-    )).returning();
+    const removed = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT ${orders.id} FROM ${orders} WHERE ${orders.id} = ${orderId} FOR UPDATE`);
+      const owned = await tx.select().from(orders).where(and(
+        eq(orders.id, orderId),
+        eq(orders.buyerId, buyerId),
+      )).limit(1);
+      if (!owned[0]) throw new NotFoundException('订单不存在');
+      if (owned[0].shippingInfoCompletedAt) {
+        const attachmentCount = await tx.select({ value: count(orderAttachments.id) })
+          .from(orderAttachments)
+          .where(eq(orderAttachments.orderId, orderId));
+        if (Number(attachmentCount[0]?.value ?? 0) <= 1) {
+          throw new ConflictException('已完成登记的订单必须保留至少一个付款凭证');
+        }
+      }
+      return tx.delete(orderAttachments).where(and(
+        eq(orderAttachments.id, attachmentId),
+        eq(orderAttachments.orderId, orderId),
+        eq(orderAttachments.uploaderId, buyerId),
+      )).returning();
+    });
     if (!removed[0]) throw new NotFoundException('附件不存在');
     try {
       await this.fileService.from(removed[0].bucketId).remove([removed[0].filePath]);
@@ -1233,6 +1343,10 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('详细地址需填写 5 至 200 个字符');
     }
     return normalized;
+  }
+
+  private shippingAddressHash(input: ShippingInfoRequest): string {
+    return createHash('sha256').update(JSON.stringify(input)).digest('hex');
   }
 
   private async validateOrderAttachmentInput(

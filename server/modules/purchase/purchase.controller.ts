@@ -36,6 +36,7 @@ import type {
   SupplyImportPreviewResponse,
   SubmitOrderRequest,
   SubmitOrderResponse,
+  SyncOperationsAdminProfilesRequest,
 } from '@shared/api.interface';
 import { PurchaseService, type UploadedSpreadsheet } from './purchase.service';
 
@@ -113,12 +114,47 @@ export class PurchaseController {
   }
 
   @NeedLogin()
+  @Put('shipping-addresses/:addressId')
+  async updateMyShippingAddress(
+    @Param('addressId') addressId: string,
+    @Req() req: Request,
+    @Body() body: ShippingInfoRequest,
+  ): Promise<ShippingAddressListResponse> {
+    return this.purchaseService.updateMyShippingAddress(
+      req.userContext.userId,
+      addressId,
+      body,
+    );
+  }
+
+  @NeedLogin()
+  @Delete('shipping-addresses/:addressId')
+  async deleteMyShippingAddress(
+    @Param('addressId') addressId: string,
+    @Req() req: Request,
+  ): Promise<ShippingAddressListResponse> {
+    return this.purchaseService.deleteMyShippingAddress(
+      req.userContext.userId,
+      addressId,
+    );
+  }
+
+  @NeedLogin()
   @CanRole(['purchase_ops_admin'])
   @Post('operations/admins')
   async addOperationsAdmin(
     @Body() body: AddOperationsAdminRequest,
   ): Promise<OperationsAdminListResponse> {
     return this.purchaseService.addOperationsAdmin(body);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/admins/profiles')
+  async syncOperationsAdminProfiles(
+    @Body() body: SyncOperationsAdminProfilesRequest,
+  ): Promise<OperationsAdminListResponse> {
+    return this.purchaseService.syncOperationsAdminProfiles(body);
   }
 
   @NeedLogin()

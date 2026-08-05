@@ -28,8 +28,10 @@ import type {
   OrderView,
 } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
+import { listUsersByIds } from '@client/src/components/business-ui/api/users/service';
 import { UserSelect } from '@client/src/components/business-ui/user-select';
 import type { User } from '@client/src/components/business-ui/types/user';
+import { getI18nText } from '@client/src/components/business-ui/utils/user';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -71,6 +73,33 @@ const nextAction = (status: OrderStatus): NextAction | null => {
   return null;
 };
 
+const resolveAdminProfiles = async (
+  admins: OperationsAdminView[],
+): Promise<OperationsAdminView[]> => {
+  const unresolved = admins.filter((admin) => admin.name === '未命名员工');
+  if (unresolved.length === 0) return admins;
+  try {
+    const response = await listUsersByIds(unresolved.map((admin) => admin.userId));
+    const userInfoMap = response?.data?.userInfoMap ?? {};
+    const resolved = unresolved.flatMap((admin) => {
+      const userInfo = userInfoMap[admin.userId];
+      const name = getI18nText(userInfo?.name);
+      if (!name) return [];
+      return [{
+        userId: admin.userId,
+        name,
+        avatar: userInfo.avatar ?? null,
+        email: admin.email,
+      }];
+    });
+    if (resolved.length === 0) return admins;
+    const synced = await purchase.syncOperationsAdminProfiles({ admins: resolved });
+    return synced.admins;
+  } catch {
+    return admins;
+  }
+};
+
 const OperationsPage = () => {
   const currentUser = useCurrentUserProfile();
   const [orders, setOrders] = useState<OrderView[]>([]);
@@ -93,7 +122,7 @@ const OperationsPage = () => {
       ]);
       setOrders(ordersResponse.orders);
       setInventory(inventoryResponse);
-      setAdmins(identitiesResponse.admins);
+      setAdmins(await resolveAdminProfiles(identitiesResponse.admins));
       setAdminBroadScope(identitiesResponse.adminBroadScope);
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '运营数据加载失败');
@@ -124,9 +153,7 @@ const OperationsPage = () => {
     }
     try {
       setUpdatingAdminId(userId);
-      const selectedName = typeof selectedAdmin.name === 'string'
-        ? selectedAdmin.name
-        : selectedAdmin.name?.zh_cn;
+      const selectedName = getI18nText(selectedAdmin.name);
       const response = await purchase.addOperationsAdmin({
         userId,
         name: selectedName,
@@ -303,7 +330,7 @@ const OperationsPage = () => {
                   </Avatar>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{admin.userId === currentUser.user_id ? currentUser.name ?? admin.name : admin.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">{admin.userId === currentUser.user_id ? '当前管理员' : admin.email ?? '妙搭员工账号'}</p>
+                    <p className="truncate text-xs text-muted-foreground">{admin.userId === currentUser.user_id ? '当前管理员' : admin.email ?? '管理员账号'}</p>
                   </div>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
