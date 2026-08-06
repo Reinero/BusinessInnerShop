@@ -3,7 +3,10 @@ import dayjs from 'dayjs';
 import {
   Boxes,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
+  Eye,
+  FileText,
   FileSpreadsheet,
   ShieldCheck,
   UserPlus,
@@ -13,6 +16,7 @@ import {
   Phone,
   RefreshCw,
   RotateCcw,
+  Paperclip,
   Truck,
   Warehouse,
 } from 'lucide-react';
@@ -23,6 +27,7 @@ import type {
   InventoryBatchOverviewItem,
   InventoryOverviewResponse,
   OperationsAdminView,
+  OrderAttachmentView,
   OrderAction,
   OrderStatus,
   OrderView,
@@ -47,11 +52,26 @@ import { Badge } from '@client/src/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@client/src/components/ui/avatar';
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@client/src/components/ui/dialog';
 import { Skeleton } from '@client/src/components/ui/skeleton';
 import ProductManagementPanel from './ProductManagementPanel';
 import SupplyImportPanel from './SupplyImportPanel';
 
 const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
+
+const fileSizeText = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+type OrderFilter = 'ALL' | 'ACTIVE' | 'UNCONFIRMED' | 'CONFIRMED';
 
 const statusText = (status: OrderStatus): string => {
   if (status === 'SUBMITTED') return '待确认';
@@ -111,6 +131,11 @@ const OperationsPage = () => {
   const [adminBroadScope, setAdminBroadScope] = useState<boolean>(false);
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
   const [updatingAdminId, setUpdatingAdminId] = useState<string>('');
+  const [orderFilter, setOrderFilter] = useState<OrderFilter>('ACTIVE');
+  const [adminExpanded, setAdminExpanded] = useState<boolean>(false);
+  const [ordersExpanded, setOrdersExpanded] = useState<boolean>(true);
+  const [lowStockExpanded, setLowStockExpanded] = useState<boolean>(false);
+  const [previewAttachment, setPreviewAttachment] = useState<OrderAttachmentView | null>(null);
 
   const loadData = async (): Promise<void> => {
     try {
@@ -194,6 +219,22 @@ const OperationsPage = () => {
         left.availableQty - right.availableQty)
       .slice(0, 12) ?? []
   ), [inventory]);
+
+  const filteredOrders = useMemo(() => orders.filter((order: OrderView) => {
+    if (orderFilter === 'ACTIVE') return order.status !== 'CANCELLED';
+    if (orderFilter === 'UNCONFIRMED') return order.status === 'SUBMITTED';
+    if (orderFilter === 'CONFIRMED') {
+      return ['CONFIRMED', 'FULFILLING', 'COMPLETED'].includes(order.status);
+    }
+    return true;
+  }), [orderFilter, orders]);
+
+  const orderFilterOptions: Array<{ label: string; value: OrderFilter; count: number }> = [
+    { label: '全部', value: 'ALL', count: orders.length },
+    { label: '只看未取消', value: 'ACTIVE', count: orders.filter((order) => order.status !== 'CANCELLED').length },
+    { label: '未确认', value: 'UNCONFIRMED', count: orders.filter((order) => order.status === 'SUBMITTED').length },
+    { label: '已确认', value: 'CONFIRMED', count: orders.filter((order) => ['CONFIRMED', 'FULFILLING', 'COMPLETED'].includes(order.status)).length },
+  ];
 
   const performAction = async (orderId: string, action: OrderAction): Promise<void> => {
     try {
@@ -284,13 +325,18 @@ const OperationsPage = () => {
       <ProductManagementPanel items={inventory.batches} onChanged={loadData} />
 
       <section className="space-y-4">
-        <div>
-          <h2 className="brand-display flex items-center gap-2 text-2xl font-semibold text-primary">
-            <ShieldCheck className="size-6 text-[#0797a3]" />管理员管理
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">管理员可进入运营台、处理与取消订单、恢复库存并导出供货 Excel。</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="brand-display flex items-center gap-2 text-2xl font-semibold text-primary">
+              <ShieldCheck className="size-6 text-[#0797a3]" />管理员管理
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{admins.length} 名管理员 · 可处理订单、恢复库存并导出供货 Excel。</p>
+          </div>
+          <Button type="button" variant="outline" aria-expanded={adminExpanded} onClick={() => setAdminExpanded((value) => !value)}>
+            {adminExpanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${adminExpanded ? 'rotate-180' : ''}`} />
+          </Button>
         </div>
-        <Card className="brand-page-card rounded-2xl">
+        {adminExpanded && <Card className="brand-page-card rounded-2xl">
           <CardContent className="space-y-5 pt-6">
             <div className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${adminBroadScope ? 'border-destructive/30 bg-destructive/5' : 'bg-muted/30'}`}>
               <p className={`text-sm font-medium ${adminBroadScope ? 'text-destructive' : 'text-muted-foreground'}`}>
@@ -353,16 +399,36 @@ const OperationsPage = () => {
               ))}
             </div>
           </CardContent>
-        </Card>
+        </Card>}
       </section>
 
       <section className="space-y-4">
-        <div>
-          <h2 className="brand-display text-2xl font-semibold text-primary">订单履约</h2>
-          <p className="mt-1 text-sm text-muted-foreground">确认 → 配货 → 完成；完成时预留库存转为已售。</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="brand-display text-2xl font-semibold text-primary">订单履约</h2>
+            <p className="mt-1 text-sm text-muted-foreground">当前显示 {filteredOrders.length} / {orders.length} 笔 · 确认 → 配货 → 完成。</p>
+          </div>
+          <Button type="button" variant="outline" aria-expanded={ordersExpanded} onClick={() => setOrdersExpanded((value) => !value)}>
+            {ordersExpanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${ordersExpanded ? 'rotate-180' : ''}`} />
+          </Button>
+        </div>
+        {ordersExpanded && <>
+        <div className="sticky top-[104px] z-20 flex flex-wrap gap-2 rounded-2xl border border-[#08a7b4]/15 bg-white/95 p-3 shadow-sm backdrop-blur-xl">
+          {orderFilterOptions.map((option) => (
+            <Button
+              key={option.value}
+              type="button"
+              size="sm"
+              variant={orderFilter === option.value ? 'default' : 'outline'}
+              aria-pressed={orderFilter === option.value}
+              onClick={() => setOrderFilter(option.value)}
+            >
+              {option.label}<Badge variant="secondary" className="ml-1">{option.count}</Badge>
+            </Button>
+          ))}
         </div>
         <div className="space-y-4" data-ai-section-type="card-list">
-          {orders.map((order: OrderView) => {
+          {filteredOrders.map((order: OrderView) => {
             const primaryAction: NextAction | null = nextAction(order.status);
             const canCancel: boolean = order.status !== 'CANCELLED';
             return (
@@ -390,6 +456,40 @@ const OperationsPage = () => {
                   ) : (
                     <p className="rounded-xl bg-warning/10 p-3 text-sm font-medium text-warning">待员工登记收货信息，暂不能确认。</p>
                   )}
+                  <div className="space-y-2 rounded-xl border bg-muted/20 p-3">
+                    <p className="flex items-center gap-2 text-sm font-semibold text-primary">
+                      <Paperclip className="size-4 text-[#0797a3]" />付款附件（{order.attachments.length}）
+                    </p>
+                    {order.attachments.length > 0 ? (
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {order.attachments.map((attachment) => {
+                          const isImage = attachment.mimeType.startsWith('image/');
+                          return (
+                            <div key={attachment.id} className="overflow-hidden rounded-xl border bg-white">
+                              {isImage ? (
+                                <button type="button" className="block w-full bg-[#edf9f7]" onClick={() => setPreviewAttachment(attachment)}>
+                                  <img src={attachment.url} alt={attachment.fileName} loading="lazy" className="h-36 w-full object-contain" />
+                                </button>
+                              ) : (
+                                <div className="flex h-24 items-center justify-center bg-[#edf9f7] text-[#0797a3]"><FileText className="size-9" /></div>
+                              )}
+                              <div className="flex items-center gap-2 p-2.5">
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-medium" title={attachment.fileName}>{attachment.fileName}</p>
+                                  <p className="text-xs text-muted-foreground">{fileSizeText(attachment.fileSize)}</p>
+                                </div>
+                                {isImage ? (
+                                  <Button type="button" size="icon" variant="ghost" aria-label={`预览附件 ${attachment.fileName}`} onClick={() => setPreviewAttachment(attachment)}><Eye /></Button>
+                                ) : (
+                                  <Button asChild size="icon" variant="ghost"><a href={attachment.url} target="_blank" rel="noreferrer" aria-label={`打开附件 ${attachment.fileName}`}><Eye /></a></Button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : <p className="text-sm text-muted-foreground">该用户尚未上传附件。</p>}
+                  </div>
                   <div className="flex flex-wrap justify-end gap-2">
                   <div className="flex flex-wrap gap-2">
                     {canCancel && (
@@ -432,15 +532,24 @@ const OperationsPage = () => {
               </Card>
             );
           })}
+          {filteredOrders.length === 0 && (
+            <Card className="brand-page-card rounded-2xl"><CardContent className="py-10 text-center text-sm text-muted-foreground">当前筛选条件下没有订单。</CardContent></Card>
+          )}
         </div>
+        </>}
       </section>
 
       <section className="space-y-4">
-        <div>
-          <h2 className="brand-display text-2xl font-semibold text-primary">低库存提醒</h2>
-          <p className="mt-1 text-sm text-muted-foreground">可用库存不高于 10 件的商品，按库存从低到高排列。</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="brand-display text-2xl font-semibold text-primary">低库存提醒</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{lowStockItems.length} 个批次可用库存不高于 10 件。</p>
+          </div>
+          <Button type="button" variant="outline" aria-expanded={lowStockExpanded} onClick={() => setLowStockExpanded((value) => !value)}>
+            {lowStockExpanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${lowStockExpanded ? 'rotate-180' : ''}`} />
+          </Button>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-ai-section-type="card-list">
+        {lowStockExpanded && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" data-ai-section-type="card-list">
           {lowStockItems.map((item: InventoryBatchOverviewItem) => (
             <Card key={item.batchId} className="brand-page-card rounded-2xl">
               <CardContent className="flex items-start justify-between gap-4 pt-6">
@@ -452,8 +561,20 @@ const OperationsPage = () => {
               </CardContent>
             </Card>
           ))}
-        </div>
+        </div>}
       </section>
+
+      <Dialog open={Boolean(previewAttachment)} onOpenChange={(open) => { if (!open) setPreviewAttachment(null); }}>
+        <DialogContent className="max-h-[92vh] max-w-4xl overflow-auto">
+          <DialogHeader>
+            <DialogTitle>{previewAttachment?.fileName ?? '附件预览'}</DialogTitle>
+            <DialogDescription>{previewAttachment ? `${previewAttachment.mimeType} · ${fileSizeText(previewAttachment.fileSize)}` : ''}</DialogDescription>
+          </DialogHeader>
+          {previewAttachment?.mimeType.startsWith('image/') && (
+            <img src={previewAttachment.url} alt={previewAttachment.fileName} className="max-h-[72vh] w-full rounded-xl bg-muted/30 object-contain" />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

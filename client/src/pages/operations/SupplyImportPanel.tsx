@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { CheckSquare2, FileUp, PackagePlus, RefreshCw } from 'lucide-react';
+import { CheckSquare2, ChevronDown, Download, FileUp, PackagePlus, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 
 import type {
@@ -31,6 +31,43 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
   const [actions, setActions] = useState<Record<string, SupplyImportAction>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const [committing, setCommitting] = useState<boolean>(false);
+  const [expanded, setExpanded] = useState<boolean>(false);
+  const [creatingTemplate, setCreatingTemplate] = useState<boolean>(false);
+
+  const downloadTemplate = async (): Promise<void> => {
+    try {
+      setCreatingTemplate(true);
+      const XLSX = await import('xlsx');
+      const worksheet = XLSX.utils.aoa_to_sheet([
+        ['商品编码', '国标码', '款式编码', '名称', '颜色及规格', '数量', '生产日期', '有效期至', '产品类别', '内购价格（元）'],
+        ['SP-001', '6900000000001', 'STYLE-001', '示例正装商品', '30ml', 100, '2026-01-01', '2027-01-01', '正装', 19.9],
+        ['SP-002', '', 'STYLE-002', '示例小样商品', '5ml', 200, '2026-02-01', '2027-02-01', '小样', 2.5],
+      ]);
+      worksheet['!cols'] = [
+        { wch: 14 }, { wch: 16 }, { wch: 14 }, { wch: 22 }, { wch: 16 },
+        { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 16 },
+      ];
+      const instructions = XLSX.utils.aoa_to_sheet([
+        ['员工内购供货导入说明'],
+        ['必填字段', '商品编码、名称、数量、有效期至、产品类别、内购价格（元）'],
+        ['批次规则', '商品编码 + 生产日期 + 有效期至完全相同，才会被识别为同一批次。'],
+        ['日期格式', '建议使用 YYYY-MM-DD，例如 2027-01-01。'],
+        ['数量要求', '必须填写大于或等于 0 的整数。'],
+        ['类别建议', '正装或小样；填写“小样”时系统自动按小样规则计算邮费。'],
+        ['注意事项', '请保留工作表名称“低价内购明细表”和首行字段顺序。'],
+      ]);
+      instructions['!cols'] = [{ wch: 14 }, { wch: 80 }];
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, '低价内购明细表');
+      XLSX.utils.book_append_sheet(workbook, instructions, '填写说明');
+      XLSX.writeFile(workbook, '员工内购供货导入示例模板.xlsx', { compression: true });
+      toast.success('示例模板已下载');
+    } catch {
+      toast.error('示例模板生成失败，请稍后重试');
+    } finally {
+      setCreatingTemplate(false);
+    }
+  };
 
   const chooseFile = async (file: File | undefined): Promise<void> => {
     if (!file) return;
@@ -92,7 +129,7 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="brand-display flex items-center gap-2 text-2xl font-semibold text-primary">
             <FileUp className="size-6 text-[#0797a3]" />导入供货 Excel
@@ -101,7 +138,13 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
             以“商品编码 + 生产日期 + 有效期至”识别批次；不同有效期始终分开新增，只有完全相同批次才询问覆盖或追加。
           </p>
         </div>
-        <div>
+        <Button type="button" variant="outline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+          {expanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </Button>
+      </div>
+
+      {expanded && <>
+        <div className="flex flex-wrap justify-end gap-2">
           <input
             ref={fileInputRef}
             className="hidden"
@@ -109,12 +152,15 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
             accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
             onChange={(event) => void chooseFile(event.target.files?.[0])}
           />
+          <Button type="button" variant="outline" disabled={creatingTemplate} onClick={() => void downloadTemplate()}>
+            {creatingTemplate ? <RefreshCw className="animate-spin" /> : <Download />}
+            {creatingTemplate ? '正在生成…' : '下载示例模板'}
+          </Button>
           <Button type="button" variant="outline" disabled={loading || committing} onClick={() => fileInputRef.current?.click()}>
             {loading ? <RefreshCw className="animate-spin" /> : <FileUp />}
             {loading ? '读取中…' : '选择供货文件'}
           </Button>
         </div>
-      </div>
 
       {preview && (
         <Card className="brand-page-card rounded-2xl">
@@ -192,6 +238,7 @@ const SupplyImportPanel = ({ onChanged }: SupplyImportPanelProps) => {
           </CardContent>
         </Card>
       )}
+      </>}
     </section>
   );
 };
