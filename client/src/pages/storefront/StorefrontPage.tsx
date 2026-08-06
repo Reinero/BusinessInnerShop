@@ -51,7 +51,9 @@ const StorefrontPage = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
-  const [cartExpanded, setCartExpanded] = useState<boolean>(true);
+  const [cartExpanded, setCartExpanded] = useState<boolean>(() => (
+    typeof window === 'undefined' || window.matchMedia('(min-width: 1024px)').matches
+  ));
   const submitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -232,8 +234,8 @@ const StorefrontPage = () => {
       </div>
 
       <div className={cartExpanded
-        ? 'grid gap-7 lg:grid-cols-[minmax(0,1fr)_360px]'
-        : 'grid gap-7 lg:grid-cols-[minmax(0,1fr)_88px]'}>
+        ? 'grid gap-7 pb-24 lg:grid-cols-[minmax(0,1fr)_360px] lg:pb-0'
+        : 'grid gap-7 pb-24 lg:grid-cols-[minmax(0,1fr)_88px] lg:pb-0'}>
         <section className="space-y-5">
           <div className="sticky top-[104px] z-30 flex flex-wrap items-center gap-3 rounded-2xl border border-[#08a7b4]/20 bg-white/95 p-3 shadow-md shadow-primary/5 backdrop-blur-xl">
             <div className="relative min-w-64 flex-1">
@@ -340,9 +342,9 @@ const StorefrontPage = () => {
           )}
         </section>
 
-        <aside className="lg:sticky lg:top-[104px] lg:h-[calc(100vh-120px)] lg:self-start">
+        <aside className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-40 lg:sticky lg:inset-x-auto lg:bottom-auto lg:top-[104px] lg:h-[calc(100vh-120px)] lg:self-start">
           {cartExpanded ? (
-            <Card className="brand-cart-card flex max-h-[calc(100vh-120px)] flex-col overflow-hidden rounded-2xl">
+            <Card className="brand-cart-card flex max-h-[min(72vh,36rem)] flex-col overflow-hidden rounded-2xl shadow-2xl lg:max-h-[calc(100vh-120px)] lg:shadow-none">
               <CardHeader className="shrink-0 bg-primary text-primary-foreground">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -413,7 +415,7 @@ const StorefrontPage = () => {
               </CardContent>
             </Card>
           ) : (
-            <Card className="brand-cart-card flex items-center rounded-2xl px-2 py-4 lg:h-full lg:flex-col">
+            <Card className="brand-cart-card flex items-center rounded-2xl border-[#08a7b4]/25 bg-white/95 px-3 py-2.5 shadow-xl backdrop-blur-xl lg:h-full lg:flex-col lg:px-2 lg:py-4 lg:shadow-none">
               <Button
                 type="button"
                 size="icon"
@@ -425,7 +427,7 @@ const StorefrontPage = () => {
               >
                 <PanelRightOpen />
               </Button>
-              <div className="relative mt-2 flex size-12 items-center justify-center rounded-2xl bg-primary text-white">
+              <div className="relative ml-2 flex size-11 items-center justify-center rounded-2xl bg-primary text-white lg:ml-0 lg:mt-2 lg:size-12">
                 <ShoppingCart />
                 <span className="absolute -right-2 -top-2 flex min-w-6 items-center justify-center rounded-full bg-[#08a7b4] px-1.5 text-xs font-semibold text-white">
                   {regularQty + sampleQty}
