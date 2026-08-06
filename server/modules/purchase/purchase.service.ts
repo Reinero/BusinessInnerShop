@@ -664,9 +664,22 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     const rows = await this.db.select().from(userShippingAddresses)
       .where(eq(userShippingAddresses.userId, buyerId))
       .orderBy(desc(userShippingAddresses.lastUsedAt), desc(userShippingAddresses.id))
-      .limit(20);
+      .limit(100);
+    const uniqueRows = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
+      const identity = this.shippingAddressIdentity(row);
+      const existing = uniqueRows.get(identity);
+      if (existing) {
+        uniqueRows.set(identity, {
+          ...existing,
+          useCount: existing.useCount + row.useCount,
+        });
+        continue;
+      }
+      uniqueRows.set(identity, row);
+    }
     return {
-      addresses: rows.map((row) => ({
+      addresses: [...uniqueRows.values()].slice(0, 20).map((row) => ({
         id: row.id,
         recipientName: row.recipientName,
         mobile: row.mobile,
@@ -1525,7 +1538,22 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   private shippingAddressHash(input: ShippingInfoRequest): string {
-    return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    return createHash('sha256').update(this.shippingAddressIdentity(input)).digest('hex');
+  }
+
+  private shippingAddressIdentity(input: ShippingInfoRequest): string {
+    const normalizePart = (value: string): string => String(value ?? '')
+      .normalize('NFKC')
+      .replace(/\s+/gu, '')
+      .toLocaleLowerCase('zh-CN');
+    return [
+      input.recipientName,
+      input.mobile,
+      input.province,
+      input.city,
+      input.district,
+      input.addressDetail,
+    ].map(normalizePart).join('\u001f');
   }
 
   private async validateOrderAttachmentInput(
