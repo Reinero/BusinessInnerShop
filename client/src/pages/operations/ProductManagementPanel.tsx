@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import type { InventoryBatchOverviewItem, ProductMutationRequest } from '@shared/api.interface';
@@ -85,6 +85,7 @@ const ProductManagementPanel = ({ items, onChanged }: ProductManagementPanelProp
   const [deleting, setDeleting] = useState<InventoryBatchOverviewItem | null>(null);
   const [form, setForm] = useState<ProductFormState>(emptyForm);
   const [saving, setSaving] = useState<boolean>(false);
+  const [expanded, setExpanded] = useState<boolean>(false);
 
   const filtered = useMemo(() => {
     const keyword = search.trim().toLowerCase();
@@ -179,18 +180,23 @@ const ProductManagementPanel = ({ items, onChanged }: ProductManagementPanelProp
 
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="brand-display text-2xl font-semibold text-primary">商品批次管理</h2>
-          <p className="mt-1 text-sm text-muted-foreground">同一商品编码按不同有效期分行管理；到期批次自动下架，修改有效期后可恢复销售。</p>
+          <p className="mt-1 text-sm text-muted-foreground">{items.length} 个批次 · 到期批次自动下架，修改有效期后可恢复销售。</p>
         </div>
-        <Button type="button" onClick={openCreate}><Plus />新增商品批次</Button>
+        <Button type="button" variant="outline" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+          {expanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </Button>
       </div>
-      <Card className="brand-page-card rounded-2xl">
+      {expanded && <Card className="brand-page-card rounded-2xl">
         <CardContent className="space-y-4 pt-6">
-          <div className="relative max-w-xl">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索名称、编码、类别、批次号或有效期" />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative min-w-0 flex-1 sm:max-w-xl">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索名称、编码、类别、批次号或有效期" />
+            </div>
+            <Button type="button" onClick={openCreate}><Plus />新增商品批次</Button>
           </div>
           <div className="max-h-[34rem] overflow-auto rounded-xl border">
             <Table>
@@ -218,7 +224,7 @@ const ProductManagementPanel = ({ items, onChanged }: ProductManagementPanelProp
             </Table>
           </div>
         </CardContent>
-      </Card>
+      </Card>}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
