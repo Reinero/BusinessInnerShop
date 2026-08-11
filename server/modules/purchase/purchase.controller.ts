@@ -348,6 +348,7 @@ export class PurchaseController {
     return this.purchaseService.performOperationsAction(
       orderId,
       req.userContext.userId,
+      req.userContext.userName,
       body.action,
       body.idempotencyKey,
     );

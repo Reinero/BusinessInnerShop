@@ -57,6 +57,7 @@ import {
 } from '@shared/api.interface';
 import {
   adminProfiles,
+  inventoryAllocations,
   inventoryBatches,
   orderAttachments,
   orderActionCommands,
@@ -125,6 +126,12 @@ interface InventoryBatchRow {
   soldQty: number;
   batchIsActive: boolean;
   isExpired: boolean;
+}
+
+interface OrderExportAllocation {
+  batchCode: string;
+  productionDate: string | null;
+  quantity: number;
 }
 
 @Injectable()
@@ -782,11 +789,27 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   async performOperationsAction(
     orderId: string,
     actorId: string,
+    actorName: string,
     actionInput: string,
     idempotencyKeyInput: string,
   ): Promise<OrderActionResponse> {
     const action: OrderAction = this.toOrderAction(actionInput);
     const idempotencyKey: string = this.validateIdempotencyKey(idempotencyKeyInput);
+    if (action === 'CONFIRM') {
+      const normalizedActorName: string = String(actorName ?? '').trim();
+      if (normalizedActorName) {
+        await this.db.insert(adminProfiles).values({
+          userId: actorId,
+          name: normalizedActorName,
+        }).onConflictDoUpdate({
+          target: adminProfiles.userId,
+          set: {
+            name: normalizedActorName,
+            updatedAt: new Date(),
+          },
+        });
+      }
+    }
     await this.insertActionCommand(orderId, action, actorId, true, idempotencyKey);
     await this.syncInventoryToBase();
     return { order: await this.getOrderView(orderId) };
@@ -1326,45 +1349,115 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .orderBy(asc(orders.createdAt), asc(orders.id))
       .limit(5000);
     const orderViews: OrderView[] = await this.buildOrderViews(rows);
+    const orderIds: string[] = rows.map((row: OrderRow) => row.id);
+    const [allocationRows, confirmationRows] = orderIds.length > 0
+      ? await Promise.all([
+        this.db.select({
+          orderItemId: inventoryAllocations.orderItemId,
+          batchCode: inventoryBatches.batchCode,
+          productionDate: inventoryBatches.productionDate,
+          quantity: inventoryAllocations.quantity,
+        }).from(inventoryAllocations)
+          .innerJoin(inventoryBatches, eq(inventoryBatches.id, inventoryAllocations.batchId))
+          .where(and(
+            inArray(inventoryAllocations.orderId, orderIds),
+            inArray(inventoryAllocations.status, ['ACTIVE', 'CONSUMED']),
+          ))
+          .orderBy(
+            asc(inventoryAllocations.orderItemId),
+            asc(inventoryBatches.productionDate),
+            asc(inventoryBatches.batchCode),
+          ),
+        this.db.select({
+          orderId: orderActionCommands.orderId,
+          adminName: adminProfiles.name,
+        }).from(orderActionCommands)
+          .leftJoin(adminProfiles, eq(adminProfiles.userId, orderActionCommands.actorId))
+          .where(and(
+            inArray(orderActionCommands.orderId, orderIds),
+            eq(orderActionCommands.action, 'CONFIRM'),
+            eq(orderActionCommands.resultStatus, 'CONFIRMED'),
+          ))
+          .orderBy(asc(orderActionCommands.createdAt), asc(orderActionCommands.id)),
+      ])
+      : [[], []];
+    const allocationsByItemId = new Map<string, OrderExportAllocation[]>();
+    allocationRows.forEach((allocation) => {
+      const allocations: OrderExportAllocation[] = allocationsByItemId
+        .get(allocation.orderItemId) ?? [];
+      allocations.push({
+        batchCode: allocation.batchCode,
+        productionDate: allocation.productionDate,
+        quantity: allocation.quantity,
+      });
+      allocationsByItemId.set(allocation.orderItemId, allocations);
+    });
+    const confirmerByOrderId = new Map<string, string>();
+    confirmationRows.forEach((confirmation) => {
+      const adminName: string = String(confirmation.adminName ?? '').trim();
+      if (adminName && !confirmerByOrderId.has(confirmation.orderId)) {
+        confirmerByOrderId.set(confirmation.orderId, adminName);
+      }
+    });
     const exportRows: Record<string, string | number>[] = orderViews.flatMap((order: OrderView) => (
-      order.items.map((item: OrderItemView) => ({
-        订单号: order.orderNo,
-        订单状态: this.orderStatusLabel(order.status),
-        下单时间: order.createdAt.replace('T', ' ').slice(0, 19),
-        员工姓名: order.buyerName,
-        收货人: order.shippingInfo?.recipientName ?? '待登记',
-        手机号码: order.shippingInfo?.mobile ?? '',
-        省份: order.shippingInfo?.province ?? '',
-        城市: order.shippingInfo?.city ?? '',
-        区县: order.shippingInfo?.district ?? '',
-        详细地址: order.shippingInfo?.addressDetail ?? '',
-        付款附件: order.attachments.length > 0
-          ? order.attachments.map((attachment) => `${attachment.fileName}: ${attachment.url}`).join('\n')
-          : '',
-        商品编码: item.skuCode,
-        商品名称: item.productName,
-        规格: item.specification,
-        类别: item.category,
-        数量: item.quantity,
-        单价: item.unitPriceCents / 100,
-        商品小计: item.subtotalCents / 100,
-        订单邮费: order.shippingFeeCents / 100,
-        订单应付金额: order.payableAmountCents / 100,
-      }))
+      order.items.flatMap((item: OrderItemView) => {
+        const allocations: OrderExportAllocation[] = allocationsByItemId.get(item.id) ?? [{
+          batchCode: '',
+          productionDate: null,
+          quantity: item.quantity,
+        }];
+        return allocations.map((allocation: OrderExportAllocation) => ({
+          订单号: order.orderNo,
+          订单状态: this.orderStatusLabel(order.status),
+          业务员: confirmerByOrderId.get(order.id) ?? '',
+          下单时间: order.createdAt.replace('T', ' ').slice(0, 19),
+          员工姓名: order.buyerName,
+          收货人: order.shippingInfo?.recipientName ?? '待登记',
+          手机号码: order.shippingInfo?.mobile ?? '',
+          省份: order.shippingInfo?.province ?? '',
+          城市: order.shippingInfo?.city ?? '',
+          区县: order.shippingInfo?.district ?? '',
+          详细地址: order.shippingInfo?.addressDetail ?? '',
+          付款附件: order.attachments.length > 0
+            ? order.attachments.map((attachment) => (
+              `${attachment.fileName}: ${attachment.url}`
+            )).join('\n')
+            : '',
+          商品编码: item.skuCode,
+          生产批次: allocation.batchCode,
+          生产日期: allocation.productionDate ?? '',
+          商品名称: item.productName,
+          规格: item.specification,
+          类别: item.category,
+          数量: allocation.quantity,
+          单价: item.unitPriceCents / 100,
+          商品小计: allocation.quantity * item.unitPriceCents / 100,
+          订单邮费: order.shippingFeeCents / 100,
+          订单应付金额: order.payableAmountCents / 100,
+        }));
+      })
     ));
     const worksheet: XLSX.WorkSheet = XLSX.utils.json_to_sheet(exportRows.length > 0
       ? exportRows
       : [{ 提示: '当前没有可供货的未取消订单' }]);
     worksheet['!cols'] = [
-      { wch: 28 }, { wch: 12 }, { wch: 20 }, { wch: 12 }, { wch: 12 },
-      { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 36 },
-      { wch: 45 }, { wch: 18 }, { wch: 42 }, { wch: 18 }, { wch: 10 }, { wch: 8 },
-      { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 14 },
+      { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 20 }, { wch: 12 },
+      { wch: 12 }, { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 12 },
+      { wch: 36 }, { wch: 45 }, { wch: 18 }, { wch: 22 }, { wch: 14 },
+      { wch: 42 }, { wch: 18 }, { wch: 10 }, { wch: 8 }, { wch: 10 },
+      { wch: 12 }, { wch: 12 }, { wch: 14 },
     ];
-    orderViews.flatMap((order) => order.items.map(() => order.attachments[0]?.url ?? ''))
+    orderViews.flatMap((order: OrderView) => order.items.flatMap((item: OrderItemView) => {
+      const allocations: OrderExportAllocation[] = allocationsByItemId.get(item.id) ?? [{
+        batchCode: '',
+        productionDate: null,
+        quantity: item.quantity,
+      }];
+      return allocations.map(() => order.attachments[0]?.url ?? '');
+    }))
       .forEach((url, index) => {
         if (!url) return;
-        const address = XLSX.utils.encode_cell({ r: index + 1, c: 10 });
+        const address = XLSX.utils.encode_cell({ r: index + 1, c: 11 });
         if (worksheet[address]) {
           worksheet[address].l = { Target: url, Tooltip: '打开付款附件' };
           worksheet[address].s = { alignment: { wrapText: true, vertical: 'top' } };
