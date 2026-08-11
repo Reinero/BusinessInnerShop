@@ -597,7 +597,7 @@ const OperationsPage = () => {
               <Truck className="mb-4 size-7 text-[#08a7b4]" />
               <span className="block font-semibold text-primary">供应链物流格式</span>
               <span className="mt-2 block text-sm leading-6 text-muted-foreground">
-                匹配“小红书达播寄样需求表”的 37 列结构，仅导出已登记收货信息的订单。
+                用于物流直接导入的 Excel 表格（仅导出已登记收货信息的订单）。
               </span>
             </button>
           </div>

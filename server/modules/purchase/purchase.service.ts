@@ -1377,7 +1377,10 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         }).from(inventoryAllocations)
           .innerJoin(inventoryBatches, eq(inventoryBatches.id, inventoryAllocations.batchId))
           .where(and(
-            sql`${inventoryAllocations.orderId} = ANY(${orderIds}::uuid[])`,
+            sql`${inventoryAllocations.orderId} = ANY(ARRAY[${sql.join(
+              orderIds.map((orderId: string) => sql`${orderId}::uuid`),
+              sql`, `,
+            )}])`,
             inArray(inventoryAllocations.status, ['ACTIVE', 'CONSUMED']),
           ))
           .orderBy(
@@ -1391,7 +1394,10 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         }).from(orderActionCommands)
           .leftJoin(adminProfiles, eq(adminProfiles.userId, orderActionCommands.actorId))
           .where(and(
-            sql`${orderActionCommands.orderId} = ANY(${orderIds}::uuid[])`,
+            sql`${orderActionCommands.orderId} = ANY(ARRAY[${sql.join(
+              orderIds.map((orderId: string) => sql`${orderId}::uuid`),
+              sql`, `,
+            )}])`,
             eq(orderActionCommands.action, 'CONFIRM'),
             eq(orderActionCommands.resultStatus, 'CONFIRMED'),
           ))
