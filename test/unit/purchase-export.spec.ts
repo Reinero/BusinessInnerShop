@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 
 import {
   buildOperationsOrdersWorkbook,
+  formatBeijingDateTime,
   logisticsHeaders,
   type PurchaseExportLine,
 } from '../../server/modules/purchase/purchase-export';
@@ -9,7 +10,7 @@ import {
 const confirmedLine: PurchaseExportLine = {
   orderNo: 'EMP-20260811-001',
   statusLabel: '待配货',
-  createdAt: '2026-08-11 10:20:30',
+  createdAt: formatBeijingDateTime('2026-08-11T06:20:30.000Z'),
   buyerName: '内购员工',
   recipientName: '收货人',
   mobile: '13800138000',
@@ -18,7 +19,7 @@ const confirmedLine: PurchaseExportLine = {
   district: '白云区',
   addressDetail: '测试路 1 号',
   shippingInfoCompleted: true,
-  paymentTime: '2026-08-11 10:22:30',
+  paymentTime: formatBeijingDateTime('2026-08-11T06:22:30.000Z'),
   attachmentText: '付款截图.png: https://example.com/payment.png',
   attachmentUrl: 'https://example.com/payment.png',
   skuCode: 'SKU-001',
@@ -42,12 +43,20 @@ const readRows = (buffer: Buffer): unknown[][] => {
 };
 
 describe('buildOperationsOrdersWorkbook', () => {
+  it('将 UTC 时间转换为北京时间，并正确处理跨日', () => {
+    expect(formatBeijingDateTime('2026-08-11T06:25:07.000Z'))
+      .toBe('2026-08-11 14:25:07');
+    expect(formatBeijingDateTime('2026-08-11T18:30:00.000Z'))
+      .toBe('2026-08-12 02:30:00');
+  });
+
   it('输出标准格式的生产批次、生产日期和确认管理员', () => {
     const rows: unknown[][] = readRows(buildOperationsOrdersWorkbook('STANDARD', [confirmedLine]));
 
     expect(rows[0]).toContain('生产批次');
     expect(rows[0]).toContain('生产日期');
     expect(rows[1][2]).toBe('确认管理员');
+    expect(rows[1][3]).toBe('2026-08-11 14:20:30');
     expect(rows[1][13]).toBe('BATCH-202608');
     expect(rows[1][14]).toBe('2026-08-01');
   });
@@ -62,6 +71,8 @@ describe('buildOperationsOrdersWorkbook', () => {
     expect(rows[0]).toHaveLength(37);
     expect(rows[1][27]).toBe('BATCH-202608');
     expect(rows[1][28]).toBe('2026-08-01');
+    expect(rows[1][1]).toBe('2026-08-11 14:20:30');
+    expect(rows[1][6]).toBe('2026-08-11 14:22:30');
     expect(rows[1][33]).toBe('确认管理员');
     expect(rows[2][33]).toBe('');
   });

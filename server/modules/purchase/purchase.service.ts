@@ -74,6 +74,7 @@ import {
 import { FeishuBaseSyncService } from './feishu-base-sync.service';
 import {
   buildOperationsOrdersWorkbook,
+  formatBeijingDateTime,
   type PurchaseExportLine,
 } from './purchase-export';
 
@@ -1432,7 +1433,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         return allocations.map((allocation: OrderExportAllocation) => ({
           orderNo: order.orderNo,
           statusLabel: this.orderStatusLabel(order.status),
-          createdAt: order.createdAt.replace('T', ' ').slice(0, 19),
+          createdAt: formatBeijingDateTime(order.createdAt),
           buyerName: order.buyerName,
           recipientName: order.shippingInfo?.recipientName ?? '',
           mobile: order.shippingInfo?.mobile ?? '',
@@ -1441,7 +1442,9 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
           district: order.shippingInfo?.district ?? '',
           addressDetail: order.shippingInfo?.addressDetail ?? '',
           shippingInfoCompleted: order.shippingInfo !== null,
-          paymentTime: order.attachments[0]?.createdAt.replace('T', ' ').slice(0, 19) ?? '',
+          paymentTime: order.attachments[0]
+            ? formatBeijingDateTime(order.attachments[0].createdAt)
+            : '',
           attachmentText: order.attachments.length > 0
             ? order.attachments.map((attachment) => (
               `${attachment.fileName}: ${attachment.url}`

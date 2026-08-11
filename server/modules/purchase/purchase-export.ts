@@ -2,6 +2,17 @@ import * as XLSX from 'xlsx';
 
 import type { OperationsOrderExportFormat } from '@shared/api.interface';
 
+const BEIJING_TIME_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+export const formatBeijingDateTime = (isoDateTime: string): string => {
+  const instant: Date = new Date(isoDateTime);
+  if (Number.isNaN(instant.getTime())) return '';
+  return new Date(instant.getTime() + BEIJING_TIME_OFFSET_MS)
+    .toISOString()
+    .replace('T', ' ')
+    .slice(0, 19);
+};
+
 export interface PurchaseExportLine {
   orderNo: string;
   statusLabel: string;
