@@ -24,6 +24,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lte, max, min, ne, sql, sum
 
 import {
   ORDER_ACTIONS,
+  OPERATIONS_ORDER_EXPORT_FORMATS,
   ORDER_STATUSES,
   type CartItemInput,
   type CatalogResponse,
@@ -43,6 +44,7 @@ import {
   type OrderStatus,
   type OrderView,
   type OperationsBaseSyncView,
+  type OperationsOrderExportFormat,
   type ProductMutationRequest,
   type ShippingInfoRequest,
   type ShippingAddressListResponse,
@@ -70,6 +72,10 @@ import {
   userShippingAddresses,
 } from '@server/database/schema';
 import { FeishuBaseSyncService } from './feishu-base-sync.service';
+import {
+  buildOperationsOrdersWorkbook,
+  type PurchaseExportLine,
+} from './purchase-export';
 
 type OrderRow = typeof orders.$inferSelect;
 type OrderItemRow = typeof orderItems.$inferSelect;
@@ -134,6 +140,8 @@ interface OrderExportAllocation {
   quantity: number;
 }
 
+const SHIPPING_INFO_TIMEOUT_MINUTES = 30;
+
 @Injectable()
 export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   private readonly logger: Logger = new Logger(PurchaseService.name);
@@ -167,7 +175,10 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         .where(and(
           eq(orders.status, 'SUBMITTED'),
           isNull(orders.shippingInfoCompletedAt),
-          lte(orders.createdAt, new Date(Date.now() - 15 * 60 * 1000)),
+          lte(
+            orders.createdAt,
+            new Date(Date.now() - SHIPPING_INFO_TIMEOUT_MINUTES * 60 * 1000),
+          ),
         ))
         .orderBy(asc(orders.createdAt), asc(orders.id))
         .limit(100);
@@ -563,7 +574,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         eq(orders.buyerId, buyerId),
         inArray(orders.status, ['SUBMITTED', 'CONFIRMED']),
         sql`EXISTS (SELECT 1 FROM ${orderAttachments} WHERE ${orderAttachments.orderId} = ${orders.id})`,
-        sql`(${orders.shippingInfoCompletedAt} IS NOT NULL OR ${orders.createdAt} + INTERVAL '15 minutes' > CURRENT_TIMESTAMP)`,
+        sql`(${orders.shippingInfoCompletedAt} IS NOT NULL OR ${orders.createdAt} + (${SHIPPING_INFO_TIMEOUT_MINUTES} * INTERVAL '1 minute') > CURRENT_TIMESTAMP)`,
       ))
       .returning();
     if (!updatedRows[0]) {
@@ -580,7 +591,9 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException('请先上传付款截图，再完成收货信息登记');
       }
       if (ownedRows[0].status === 'CANCELLED' && !ownedRows[0].shippingInfoCompletedAt) {
-        throw new ConflictException('已超过 15 分钟填写时限，订单已自动取消并恢复库存');
+        throw new ConflictException(
+          `已超过 ${SHIPPING_INFO_TIMEOUT_MINUTES} 分钟填写时限，订单已自动取消并恢复库存`,
+        );
       }
       throw new ConflictException('订单已进入配货阶段，收货信息不能再修改');
     }
@@ -1341,7 +1354,11 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async exportOperationsOrders(): Promise<Buffer> {
+  async exportOperationsOrders(formatInput: string): Promise<Buffer> {
+    if (!OPERATIONS_ORDER_EXPORT_FORMATS.includes(formatInput as OperationsOrderExportFormat)) {
+      throw new BadRequestException('不支持的供货订单导出格式');
+    }
+    const format: OperationsOrderExportFormat = formatInput as OperationsOrderExportFormat;
     const rows: OrderRow[] = await this.db
       .select()
       .from(orders)
@@ -1360,7 +1377,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         }).from(inventoryAllocations)
           .innerJoin(inventoryBatches, eq(inventoryBatches.id, inventoryAllocations.batchId))
           .where(and(
-            inArray(inventoryAllocations.orderId, orderIds),
+            sql`${inventoryAllocations.orderId} = ANY(${orderIds}::uuid[])`,
             inArray(inventoryAllocations.status, ['ACTIVE', 'CONSUMED']),
           ))
           .orderBy(
@@ -1374,7 +1391,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         }).from(orderActionCommands)
           .leftJoin(adminProfiles, eq(adminProfiles.userId, orderActionCommands.actorId))
           .where(and(
-            inArray(orderActionCommands.orderId, orderIds),
+            sql`${orderActionCommands.orderId} = ANY(${orderIds}::uuid[])`,
             eq(orderActionCommands.action, 'CONFIRM'),
             eq(orderActionCommands.resultStatus, 'CONFIRMED'),
           ))
@@ -1399,7 +1416,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         confirmerByOrderId.set(confirmation.orderId, adminName);
       }
     });
-    const exportRows: Record<string, string | number>[] = orderViews.flatMap((order: OrderView) => (
+    const exportLines: PurchaseExportLine[] = orderViews.flatMap((order: OrderView) => (
       order.items.flatMap((item: OrderItemView) => {
         const allocations: OrderExportAllocation[] = allocationsByItemId.get(item.id) ?? [{
           batchCode: '',
@@ -1407,65 +1424,40 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
           quantity: item.quantity,
         }];
         return allocations.map((allocation: OrderExportAllocation) => ({
-          订单号: order.orderNo,
-          订单状态: this.orderStatusLabel(order.status),
-          业务员: confirmerByOrderId.get(order.id) ?? '',
-          下单时间: order.createdAt.replace('T', ' ').slice(0, 19),
-          员工姓名: order.buyerName,
-          收货人: order.shippingInfo?.recipientName ?? '待登记',
-          手机号码: order.shippingInfo?.mobile ?? '',
-          省份: order.shippingInfo?.province ?? '',
-          城市: order.shippingInfo?.city ?? '',
-          区县: order.shippingInfo?.district ?? '',
-          详细地址: order.shippingInfo?.addressDetail ?? '',
-          付款附件: order.attachments.length > 0
+          orderNo: order.orderNo,
+          statusLabel: this.orderStatusLabel(order.status),
+          createdAt: order.createdAt.replace('T', ' ').slice(0, 19),
+          buyerName: order.buyerName,
+          recipientName: order.shippingInfo?.recipientName ?? '',
+          mobile: order.shippingInfo?.mobile ?? '',
+          province: order.shippingInfo?.province ?? '',
+          city: order.shippingInfo?.city ?? '',
+          district: order.shippingInfo?.district ?? '',
+          addressDetail: order.shippingInfo?.addressDetail ?? '',
+          shippingInfoCompleted: order.shippingInfo !== null,
+          paymentTime: order.attachments[0]?.createdAt.replace('T', ' ').slice(0, 19) ?? '',
+          attachmentText: order.attachments.length > 0
             ? order.attachments.map((attachment) => (
               `${attachment.fileName}: ${attachment.url}`
             )).join('\n')
             : '',
-          商品编码: item.skuCode,
-          生产批次: allocation.batchCode,
-          生产日期: allocation.productionDate ?? '',
-          商品名称: item.productName,
-          规格: item.specification,
-          类别: item.category,
-          数量: allocation.quantity,
-          单价: item.unitPriceCents / 100,
-          商品小计: allocation.quantity * item.unitPriceCents / 100,
-          订单邮费: order.shippingFeeCents / 100,
-          订单应付金额: order.payableAmountCents / 100,
+          attachmentUrl: order.attachments[0]?.url ?? '',
+          skuCode: item.skuCode,
+          batchCode: allocation.batchCode,
+          productionDate: allocation.productionDate ?? '',
+          productName: item.productName,
+          specification: item.specification,
+          category: item.category,
+          quantity: allocation.quantity,
+          unitPrice: item.unitPriceCents / 100,
+          subtotal: allocation.quantity * item.unitPriceCents / 100,
+          shippingFee: order.shippingFeeCents / 100,
+          payableAmount: order.payableAmountCents / 100,
+          confirmerName: confirmerByOrderId.get(order.id) ?? '',
         }));
       })
     ));
-    const worksheet: XLSX.WorkSheet = XLSX.utils.json_to_sheet(exportRows.length > 0
-      ? exportRows
-      : [{ 提示: '当前没有可供货的未取消订单' }]);
-    worksheet['!cols'] = [
-      { wch: 28 }, { wch: 12 }, { wch: 16 }, { wch: 20 }, { wch: 12 },
-      { wch: 12 }, { wch: 16 }, { wch: 10 }, { wch: 12 }, { wch: 12 },
-      { wch: 36 }, { wch: 45 }, { wch: 18 }, { wch: 22 }, { wch: 14 },
-      { wch: 42 }, { wch: 18 }, { wch: 10 }, { wch: 8 }, { wch: 10 },
-      { wch: 12 }, { wch: 12 }, { wch: 14 },
-    ];
-    orderViews.flatMap((order: OrderView) => order.items.flatMap((item: OrderItemView) => {
-      const allocations: OrderExportAllocation[] = allocationsByItemId.get(item.id) ?? [{
-        batchCode: '',
-        productionDate: null,
-        quantity: item.quantity,
-      }];
-      return allocations.map(() => order.attachments[0]?.url ?? '');
-    }))
-      .forEach((url, index) => {
-        if (!url) return;
-        const address = XLSX.utils.encode_cell({ r: index + 1, c: 11 });
-        if (worksheet[address]) {
-          worksheet[address].l = { Target: url, Tooltip: '打开付款附件' };
-          worksheet[address].s = { alignment: { wrapText: true, vertical: 'top' } };
-        }
-      });
-    const workbook: XLSX.WorkBook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, '供货订单');
-    return Buffer.from(XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }));
+    return buildOperationsOrdersWorkbook(format, exportLines);
   }
 
   private normalizeProductMutation(
@@ -1783,7 +1775,9 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       payableAmountCents: row.payableAmountCents,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
-      shippingInfoExpiresAt: new Date(row.createdAt.getTime() + 15 * 60 * 1000).toISOString(),
+      shippingInfoExpiresAt: new Date(
+        row.createdAt.getTime() + SHIPPING_INFO_TIMEOUT_MINUTES * 60 * 1000,
+      ).toISOString(),
       shippingInfo: row.shippingInfoCompletedAt
         && row.recipientName
         && row.mobile

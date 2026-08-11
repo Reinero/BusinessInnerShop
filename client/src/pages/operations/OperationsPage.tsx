@@ -27,6 +27,7 @@ import type {
   InventoryBatchOverviewItem,
   InventoryOverviewResponse,
   OperationsAdminView,
+  OperationsOrderExportFormat,
   OrderAttachmentView,
   OrderAction,
   OrderStatus,
@@ -127,6 +128,7 @@ const OperationsPage = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState<boolean>(false);
   const [admins, setAdmins] = useState<OperationsAdminView[]>([]);
   const [adminBroadScope, setAdminBroadScope] = useState<boolean>(false);
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
@@ -249,10 +251,11 @@ const OperationsPage = () => {
     }
   };
 
-  const exportOrders = async (): Promise<void> => {
+  const exportOrders = async (format: OperationsOrderExportFormat): Promise<void> => {
     try {
       setExporting(true);
-      await purchase.exportOperationsOrders();
+      await purchase.exportOperationsOrders(format);
+      setExportDialogOpen(false);
       toast.success('供货订单 Excel 已导出');
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '导出失败');
@@ -294,7 +297,7 @@ const OperationsPage = () => {
           <p className="mt-2 text-muted-foreground">{activeOrders} 笔处理中订单 · 所有库存变化均记录不可变流水</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]" type="button" onClick={() => void exportOrders()} disabled={exporting}>
+          <Button className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]" type="button" onClick={() => setExportDialogOpen(true)} disabled={exporting}>
             <FileSpreadsheet />{exporting ? '正在导出…' : '导出供货 Excel'}
           </Button>
           <Button className="rounded-full bg-white" type="button" variant="outline" onClick={() => void loadData()}>
@@ -563,6 +566,43 @@ const OperationsPage = () => {
           ))}
         </div>}
       </section>
+
+      <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
+        <DialogContent className="max-w-xl rounded-3xl border-[#08a7b4]/20 p-6">
+          <DialogHeader>
+            <DialogTitle className="brand-display text-2xl text-primary">选择供货 Excel 样式</DialogTitle>
+            <DialogDescription>
+              两种样式使用同一批订单与库存批次数据，仅列结构和供应链用途不同。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              className="rounded-2xl border border-[#08a7b4]/20 bg-[#f4fbfa] p-5 text-left transition hover:border-[#08a7b4] hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
+              type="button"
+              disabled={exporting}
+              onClick={() => void exportOrders('STANDARD')}
+            >
+              <FileSpreadsheet className="mb-4 size-7 text-[#08a7b4]" />
+              <span className="block font-semibold text-primary">标准供货订单</span>
+              <span className="mt-2 block text-sm leading-6 text-muted-foreground">
+                用于内部供货核对，包含付款附件、订单金额、生产批次与生产日期。
+              </span>
+            </button>
+            <button
+              className="rounded-2xl border border-[#08a7b4]/20 bg-white p-5 text-left transition hover:border-[#08a7b4] hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
+              type="button"
+              disabled={exporting}
+              onClick={() => void exportOrders('LOGISTICS')}
+            >
+              <Truck className="mb-4 size-7 text-[#08a7b4]" />
+              <span className="block font-semibold text-primary">供应链物流格式</span>
+              <span className="mt-2 block text-sm leading-6 text-muted-foreground">
+                匹配“小红书达播寄样需求表”的 37 列结构，仅导出已登记收货信息的订单。
+              </span>
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(previewAttachment)} onOpenChange={(open) => { if (!open) setPreviewAttachment(null); }}>
         <DialogContent className="max-h-[92vh] max-w-4xl overflow-auto">

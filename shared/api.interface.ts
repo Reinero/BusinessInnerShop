@@ -16,6 +16,9 @@ export const ORDER_ACTIONS = [
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export type OrderAction = (typeof ORDER_ACTIONS)[number];
 
+export const OPERATIONS_ORDER_EXPORT_FORMATS = ['STANDARD', 'LOGISTICS'] as const;
+export type OperationsOrderExportFormat = (typeof OPERATIONS_ORDER_EXPORT_FORMATS)[number];
+
 export interface PurchaseSettingsView {
   minimumRegularQty: number;
   baseShippingFeeCents: number;

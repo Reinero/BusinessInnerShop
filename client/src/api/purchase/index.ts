@@ -11,6 +11,7 @@ import type {
   InventoryOverviewResponse,
   OperationsAdminListResponse,
   OperationsBaseSyncView,
+  OperationsOrderExportFormat,
   PurchaseIdentityListResponse,
   OrderAction,
   OrderActionResponse,
@@ -272,16 +273,19 @@ export const performOperationsAction = async (
   data: { action, idempotencyKey },
 });
 
-export const exportOperationsOrders = async (): Promise<void> => {
+export const exportOperationsOrders = async (
+  format: OperationsOrderExportFormat,
+): Promise<void> => {
   const workbook: Blob = await request<Blob>({
-    url: '/api/purchase/operations/orders/export',
+    url: `/api/purchase/operations/orders/export?format=${format}`,
     method: 'GET',
     responseType: 'blob',
   });
   const objectUrl: string = URL.createObjectURL(workbook);
   const anchor: HTMLAnchorElement = document.createElement('a');
   anchor.href = objectUrl;
-  anchor.download = `爱碧生供货订单-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const prefix: string = format === 'LOGISTICS' ? '爱碧生供应链物流订单' : '爱碧生供货订单';
+  anchor.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.xlsx`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

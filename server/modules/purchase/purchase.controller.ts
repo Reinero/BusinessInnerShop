@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Req,
   Res,
   UploadedFile,
@@ -24,6 +25,7 @@ import type {
   CommitSupplyImportRequest,
   OperationsAdminListResponse,
   OperationsBaseSyncView,
+  OperationsOrderExportFormat,
   PurchaseIdentityListResponse,
   OrderActionRequest,
   OrderActionResponse,
@@ -326,9 +328,15 @@ export class PurchaseController {
   @NeedLogin()
   @CanRole(['purchase_ops_admin'])
   @Get('operations/orders/export')
-  async exportOperationsOrders(@Res() response: Response): Promise<void> {
-    const workbook: Buffer = await this.purchaseService.exportOperationsOrders();
-    const filename = `employee-orders-${new Date().toISOString().slice(0, 10)}.xlsx`;
+  async exportOperationsOrders(
+    @Query('format') format: OperationsOrderExportFormat = 'STANDARD',
+    @Res() response: Response,
+  ): Promise<void> {
+    const workbook: Buffer = await this.purchaseService.exportOperationsOrders(format);
+    const prefix: string = format === 'LOGISTICS'
+      ? 'aibisheng-logistics-orders'
+      : 'employee-orders';
+    const filename = `${prefix}-${new Date().toISOString().slice(0, 10)}.xlsx`;
     response.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
