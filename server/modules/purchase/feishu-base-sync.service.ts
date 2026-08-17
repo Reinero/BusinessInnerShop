@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import axios, { type AxiosResponse } from 'axios';
 import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
@@ -28,7 +28,8 @@ const INVENTORY_TABLE_ID = 'tblZ40WkwC2P2nRq';
 const OPEN_API = 'https://open.feishu.cn/open-apis';
 const BATCH_SIZE = 200;
 const MAX_SINGLE_MEDIA_BYTES = 20 * 1024 * 1024;
-const ATTACHMENT_UPLOAD_CONCURRENCY = 4;
+const ATTACHMENT_UPLOAD_CONCURRENCY = 8;
+const EXPORT_REUSE_WINDOW_MS = 10 * 60 * 1000;
 
 const TABLE_NAMES = {
   batch: '导出批次',
@@ -108,6 +109,7 @@ export const buildFeishuPaymentAttachmentRecord = (
   attachment: { orderNo: string; buyerName: string; file: PurchaseExportAttachment },
   fileToken: string,
 ): Record<string, unknown> => ({
+  凭证编号: `${exportNo}-${attachment.file.id}`,
   导出编号: exportNo,
   订单号: attachment.orderNo,
   员工姓名: attachment.buyerName,
@@ -117,11 +119,34 @@ export const buildFeishuPaymentAttachmentRecord = (
   ...buildFeishuPaymentAttachmentFields(fileToken),
 });
 
+export const buildOrderExportFingerprint = (
+  format: OperationsOrderExportFormat,
+  actorName: string,
+  lines: PurchaseExportLine[],
+): string => {
+  const normalizedLines: PurchaseExportLine[] = lines.map((line: PurchaseExportLine) => ({
+    ...line,
+    attachmentText: '',
+    attachmentUrl: '',
+    attachments: line.attachments.map((file: PurchaseExportAttachment) => ({
+      ...file,
+      url: '',
+    })),
+  }));
+  return createHash('sha256').update(JSON.stringify({
+    format,
+    actorName: actorName.trim() || '妙搭管理员',
+    lines: normalizedLines,
+  })).digest('hex');
+};
+
 @Injectable()
 export class FeishuBaseSyncService {
   private readonly logger: Logger = new Logger(FeishuBaseSyncService.name);
   private accessToken = '';
   private accessTokenExpiresAt = 0;
+  private readonly activeExports: Map<string, Promise<BaseExportView>> = new Map();
+  private exportTablesPromise: Promise<ExportTableSet> | null = null;
 
   isConfigured(): boolean {
     return Boolean(this.getAppId() && this.getAppSecret() && this.getBaseToken());
@@ -141,9 +166,42 @@ export class FeishuBaseSyncService {
     actorName: string,
   ): Promise<BaseExportView> {
     this.assertConfigured();
-    const tables: ExportTableSet = await this.ensureExportTables();
-    const exportNo: string = this.buildExportNo();
+    const tables: ExportTableSet = await this.getExportTables();
+    const fingerprint: string = buildOrderExportFingerprint(format, actorName, lines);
+    const activeExport: Promise<BaseExportView> | undefined = this.activeExports.get(fingerprint);
+    if (activeExport) return activeExport;
+    const exportPromise: Promise<BaseExportView> = this.createOrReuseOrderExport(
+      tables,
+      format,
+      lines,
+      actorName,
+      fingerprint,
+    );
+    this.activeExports.set(fingerprint, exportPromise);
+    try {
+      return await exportPromise;
+    } finally {
+      if (this.activeExports.get(fingerprint) === exportPromise) {
+        this.activeExports.delete(fingerprint);
+      }
+    }
+  }
+
+  private async createOrReuseOrderExport(
+    tables: ExportTableSet,
+    format: OperationsOrderExportFormat,
+    lines: PurchaseExportLine[],
+    actorName: string,
+    fingerprint: string,
+  ): Promise<BaseExportView> {
     const createdAt: number = Date.now();
+    const reusable: BaseRecord | undefined = await this.findReusableExport(
+      tables.batch.table_id,
+      fingerprint,
+      createdAt,
+    );
+    if (reusable) return this.toExportView(reusable);
+    const exportNo: string = this.buildExportNo();
     const detailRecords: PurchaseExportRecord[] = buildOperationsExportRecords(format, lines);
     const attachments = this.collectAttachments(lines);
     const batchRecord: BaseRecord = await this.createSingleRecord(tables.batch.table_id, {
@@ -154,6 +212,7 @@ export class FeishuBaseSyncService {
       导出时间: createdAt,
       明细数量: detailRecords.length,
       附件数量: attachments.length,
+      数据指纹: fingerprint,
       说明: '正在生成多维表格导出快照',
     });
 
@@ -190,9 +249,26 @@ export class FeishuBaseSyncService {
     }
   }
 
+  private async findReusableExport(
+    batchTableId: string,
+    fingerprint: string,
+    requestedAt: number,
+  ): Promise<BaseRecord | undefined> {
+    const records: BaseRecord[] = await this.listRecords(batchTableId);
+    return records
+      .filter((record: BaseRecord) => (
+        this.toText(record.fields['数据指纹']) === fingerprint
+        && ['CREATING', 'COMPLETED'].includes(this.toText(record.fields['状态']))
+        && requestedAt - this.toNumber(record.fields['导出时间']) <= EXPORT_REUSE_WINDOW_MS
+      ))
+      .sort((left: BaseRecord, right: BaseRecord) => (
+        this.toNumber(right.fields['导出时间']) - this.toNumber(left.fields['导出时间'])
+      ))[0];
+  }
+
   async listOrderExports(): Promise<BaseExportListResponse> {
     if (!this.isConfigured()) return { exports: [] };
-    const tables: ExportTableSet = await this.ensureExportTables();
+    const tables: ExportTableSet = await this.getExportTables();
     const records: BaseRecord[] = await this.listRecords(tables.batch.table_id);
     const exports: BaseExportView[] = records
       .map((record: BaseRecord) => this.toExportView(record))
@@ -208,7 +284,7 @@ export class FeishuBaseSyncService {
     reason: string,
   ): Promise<BaseExportView> {
     this.assertConfigured();
-    const tables: ExportTableSet = await this.ensureExportTables();
+    const tables: ExportTableSet = await this.getExportTables();
     const batchRecords: BaseRecord[] = await this.listRecords(tables.batch.table_id);
     const batchRecord: BaseRecord | undefined = batchRecords.find((record: BaseRecord) => (
       this.toText(record.fields['导出编号']) === exportNo
@@ -321,12 +397,14 @@ export class FeishuBaseSyncService {
       { name: '删除时间', type: 5, property: { date_formatter: 'yyyy-MM-dd HH:mm' } },
       { name: '明细数量', type: 2, property: { formatter: '0' } },
       { name: '附件数量', type: 2, property: { formatter: '0' } },
+      { name: '数据指纹', type: 1 },
       { name: '说明', type: 1 },
     ]);
     const standard: BaseTable = await this.ensureDetailTable(TABLE_NAMES.standard, [...standardHeaders]);
     const logistics: BaseTable = await this.ensureDetailTable(TABLE_NAMES.logistics, [...logisticsHeaders]);
     const attachment: BaseTable = await this.ensureTable(TABLE_NAMES.attachment, [
       { name: '导出编号', type: 1 },
+      { name: '凭证编号', type: 1 },
       { name: '订单号', type: 1 },
       { name: '员工姓名', type: 1 },
       { name: '文件名', type: 1 },
@@ -340,6 +418,16 @@ export class FeishuBaseSyncService {
     );
     if (!attachmentField) throw new Error('付款凭证表缺少附件字段');
     return { batch, standard, logistics, attachment };
+  }
+
+  private getExportTables(): Promise<ExportTableSet> {
+    if (this.exportTablesPromise) return this.exportTablesPromise;
+    const pending: Promise<ExportTableSet> = this.ensureExportTables();
+    this.exportTablesPromise = pending;
+    void pending.catch(() => {
+      if (this.exportTablesPromise === pending) this.exportTablesPromise = null;
+    });
+    return pending;
   }
 
   private async ensureDetailTable(name: string, headers: string[]): Promise<BaseTable> {
