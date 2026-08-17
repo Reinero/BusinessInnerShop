@@ -5,7 +5,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
+  Copy,
+  Database,
+  Download,
   Eye,
+  ExternalLink,
   FileText,
   FileSpreadsheet,
   ShieldCheck,
@@ -19,6 +23,7 @@ import {
   RotateCcw,
   Paperclip,
   Truck,
+  Trash2,
   Warehouse,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,6 +32,7 @@ import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurre
 import type {
   InventoryBatchOverviewItem,
   InventoryOverviewResponse,
+  BaseExportView,
   OperationsAdminView,
   OperationsOrderExportFormat,
   PurchaseActivityView,
@@ -134,6 +140,11 @@ const OperationsPage = () => {
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
   const [exportDialogOpen, setExportDialogOpen] = useState<boolean>(false);
+  const [selectedExportFormat, setSelectedExportFormat] =
+    useState<OperationsOrderExportFormat | null>(null);
+  const [baseExports, setBaseExports] = useState<BaseExportView[]>([]);
+  const [baseExportsExpanded, setBaseExportsExpanded] = useState<boolean>(false);
+  const [deletingExportNo, setDeletingExportNo] = useState<string>('');
   const [admins, setAdmins] = useState<OperationsAdminView[]>([]);
   const [adminBroadScope, setAdminBroadScope] = useState<boolean>(false);
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
@@ -163,6 +174,15 @@ const OperationsPage = () => {
       toast.error(error instanceof Error ? error.message : '运营数据加载失败');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadBaseExports = async (): Promise<void> => {
+    try {
+      const response = await purchase.listOperationsBaseExports();
+      setBaseExports(response.exports);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '多维表格导出记录加载失败');
     }
   };
 
@@ -220,6 +240,7 @@ const OperationsPage = () => {
 
   useEffect(() => {
     void loadData();
+    void loadBaseExports();
   }, []);
 
   const lowStockItems: InventoryBatchOverviewItem[] = useMemo(() => (
@@ -264,11 +285,55 @@ const OperationsPage = () => {
       setExporting(true);
       await purchase.exportOperationsOrders(format);
       setExportDialogOpen(false);
+      setSelectedExportFormat(null);
       toast.success('供货订单 Excel 已导出');
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : '导出失败');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const exportOrdersToBase = async (format: OperationsOrderExportFormat): Promise<void> => {
+    try {
+      setExporting(true);
+      const result: BaseExportView = await purchase.createOperationsBaseExport(format);
+      setBaseExports((current: BaseExportView[]) => [
+        result,
+        ...current.filter((item: BaseExportView) => item.exportNo !== result.exportNo),
+      ]);
+      setBaseExportsExpanded(true);
+      setExportDialogOpen(false);
+      setSelectedExportFormat(null);
+      toast.success(`已生成多维表格导出：${result.exportNo}`);
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '生成多维表格失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const deleteBaseExport = async (exportNo: string): Promise<void> => {
+    try {
+      setDeletingExportNo(exportNo);
+      const deleted: BaseExportView = await purchase.deleteOperationsBaseExport(exportNo);
+      setBaseExports((current: BaseExportView[]) => current.map((item: BaseExportView) => (
+        item.exportNo === exportNo ? deleted : item
+      )));
+      toast.success('多维表格导出副本已作废，原订单与库存未受影响');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '作废导出失败');
+    } finally {
+      setDeletingExportNo('');
+    }
+  };
+
+  const copyBaseUrl = async (url: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success('多维表格链接已复制');
+    } catch {
+      toast.error('复制失败，请直接打开后复制地址');
     }
   };
 
@@ -448,6 +513,94 @@ const OperationsPage = () => {
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
+            <h2 className="brand-display flex items-center gap-2 text-2xl font-semibold text-primary">
+              <Database className="size-6 text-[#0797a3]" />多维表格导出记录
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              每次生成都会保留独立批次；作废只删除导出副本，不影响订单、库存和原付款附件。
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            aria-expanded={baseExportsExpanded}
+            onClick={() => setBaseExportsExpanded((value: boolean) => !value)}
+          >
+            {baseExportsExpanded ? '收起' : '展开'}
+            <ChevronDown className={`transition-transform ${baseExportsExpanded ? 'rotate-180' : ''}`} />
+          </Button>
+        </div>
+        {baseExportsExpanded && <div className="space-y-3" data-ai-section-type="card-list">
+          {baseExports.map((item: BaseExportView) => (
+            <Card key={item.exportNo} className="brand-page-card rounded-2xl">
+              <CardContent className="flex flex-col gap-4 pt-6 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-primary">{item.exportNo}</p>
+                    <Badge variant={item.status === 'COMPLETED' ? 'default' : 'secondary'}>
+                      {item.status === 'COMPLETED' && '已完成'}
+                      {item.status === 'CREATING' && '生成中'}
+                      {item.status === 'FAILED' && '失败'}
+                      {item.status === 'DELETED' && '已作废'}
+                    </Badge>
+                    <Badge variant="outline">
+                      {item.format === 'LOGISTICS' ? '供应链物流格式' : '标准供货订单'}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {item.actorName || '妙搭管理员'} · {dayjs(item.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                    {' · '}{item.detailCount} 条明细 · {item.attachmentCount} 个付款附件
+                  </p>
+                  {item.message && <p className="mt-1 break-words text-xs text-muted-foreground">{item.message}</p>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" onClick={() => void copyBaseUrl(item.baseUrl)}>
+                    <Copy />复制链接
+                  </Button>
+                  <Button type="button" variant="outline" asChild>
+                    <a href={item.baseUrl} target="_blank" rel="noreferrer">
+                      <ExternalLink />打开 Base
+                    </a>
+                  </Button>
+                  {item.status !== 'DELETED' && <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button type="button" variant="destructive" disabled={deletingExportNo === item.exportNo}>
+                        <Trash2 />{deletingExportNo === item.exportNo ? '作废中…' : '作废副本'}
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>确认作废这个多维表格导出？</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          将删除该批次在标准/物流明细和付款凭证表中的副本，并保留批次审计记录。
+                          原订单、库存及对象存储中的付款附件不会被删除。
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>返回</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void deleteBaseExport(item.exportNo)}>
+                          确认作废
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>}
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+          {baseExports.length === 0 && (
+            <Card className="brand-page-card rounded-2xl">
+              <CardContent className="py-10 text-center text-sm text-muted-foreground">
+                暂无多维表格导出记录。点击右上角“导出供货 Excel”即可创建第一批快照。
+              </CardContent>
+            </Card>
+          )}
+        </div>}
+      </section>
+
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
             <h2 className="brand-display text-2xl font-semibold text-primary">订单履约</h2>
             <p className="mt-1 text-sm text-muted-foreground">当前显示 {filteredOrders.length} / {orders.length} 笔 · 确认 → 配货 → 完成。</p>
           </div>
@@ -607,20 +760,30 @@ const OperationsPage = () => {
         </div>}
       </section>
 
-      <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
+      <Dialog
+        open={exportDialogOpen}
+        onOpenChange={(open: boolean) => {
+          setExportDialogOpen(open);
+          if (!open) setSelectedExportFormat(null);
+        }}
+      >
         <DialogContent className="max-w-xl rounded-3xl border-[#08a7b4]/20 p-6">
           <DialogHeader>
-            <DialogTitle className="brand-display text-2xl text-primary">选择供货 Excel 样式</DialogTitle>
+            <DialogTitle className="brand-display text-2xl text-primary">
+              {selectedExportFormat ? '选择导出位置' : '选择供货数据样式'}
+            </DialogTitle>
             <DialogDescription>
-              两种样式使用同一批订单与库存批次数据，仅列结构和供应链用途不同。
+              {selectedExportFormat
+                ? '本地下载保持原有 Excel；多维表格会生成可追溯快照并展示付款图片。'
+                : '两种样式使用同一批订单与库存批次数据，仅列结构和供应链用途不同。'}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3 sm:grid-cols-2">
+          {!selectedExportFormat && <div className="grid gap-3 sm:grid-cols-2">
             <button
               className="rounded-2xl border border-[#08a7b4]/20 bg-[#f4fbfa] p-5 text-left transition hover:border-[#08a7b4] hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
               type="button"
               disabled={exporting}
-              onClick={() => void exportOrders('STANDARD')}
+              onClick={() => setSelectedExportFormat('STANDARD')}
             >
               <FileSpreadsheet className="mb-4 size-7 text-[#08a7b4]" />
               <span className="block font-semibold text-primary">标准供货订单</span>
@@ -632,7 +795,7 @@ const OperationsPage = () => {
               className="rounded-2xl border border-[#08a7b4]/20 bg-white p-5 text-left transition hover:border-[#08a7b4] hover:shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
               type="button"
               disabled={exporting}
-              onClick={() => void exportOrders('LOGISTICS')}
+              onClick={() => setSelectedExportFormat('LOGISTICS')}
             >
               <Truck className="mb-4 size-7 text-[#08a7b4]" />
               <span className="block font-semibold text-primary">供应链物流格式</span>
@@ -640,7 +803,46 @@ const OperationsPage = () => {
                 用于物流直接导入的 Excel 表格（仅导出已登记收货信息的订单）。
               </span>
             </button>
-          </div>
+          </div>}
+          {selectedExportFormat && <div className="space-y-4">
+            <div className="rounded-2xl bg-[#edf9f7] px-4 py-3 text-sm text-[#075b67]">
+              当前样式：{selectedExportFormat === 'LOGISTICS' ? '供应链物流格式' : '标准供货订单'}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                className="rounded-2xl border border-[#08a7b4]/20 bg-white p-5 text-left transition hover:border-[#08a7b4] hover:shadow-sm disabled:opacity-60"
+                type="button"
+                disabled={exporting}
+                onClick={() => void exportOrders(selectedExportFormat)}
+              >
+                <Download className="mb-4 size-7 text-[#08a7b4]" />
+                <span className="block font-semibold text-primary">下载到本地</span>
+                <span className="mt-2 block text-sm leading-6 text-muted-foreground">
+                  按原有逻辑下载 Excel 文件，不改变现有格式。
+                </span>
+              </button>
+              <button
+                className="rounded-2xl border border-[#08a7b4]/20 bg-[#f4fbfa] p-5 text-left transition hover:border-[#08a7b4] hover:shadow-sm disabled:opacity-60"
+                type="button"
+                disabled={exporting}
+                onClick={() => void exportOrdersToBase(selectedExportFormat)}
+              >
+                <Database className="mb-4 size-7 text-[#08a7b4]" />
+                <span className="block font-semibold text-primary">生成飞书多维表格</span>
+                <span className="mt-2 block text-sm leading-6 text-muted-foreground">
+                  写入固定数据表，并将付款截图作为可预览附件保存。
+                </span>
+              </button>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={exporting}
+              onClick={() => setSelectedExportFormat(null)}
+            >
+              返回选择样式
+            </Button>
+          </div>}
         </DialogContent>
       </Dialog>
 

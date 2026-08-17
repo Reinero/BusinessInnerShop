@@ -24,6 +24,10 @@ import type {
   AddOperationsAdminRequest,
   AddOrderAttachmentRequest,
   CommitSupplyImportRequest,
+  CreateBaseExportRequest,
+  DeleteBaseExportRequest,
+  BaseExportListResponse,
+  BaseExportView,
   OperationsAdminListResponse,
   OperationsBaseSyncView,
   OperationsOrderExportFormat,
@@ -361,6 +365,41 @@ export class PurchaseController {
     );
     response.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     response.send(workbook);
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Get('operations/order-exports')
+  async listOperationsBaseExports(): Promise<BaseExportListResponse> {
+    return this.purchaseService.listOperationsBaseExports();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/order-exports')
+  async createOperationsBaseExport(
+    @Req() req: Request,
+    @Body() body: CreateBaseExportRequest,
+  ): Promise<BaseExportView> {
+    return this.purchaseService.createOperationsBaseExport(
+      body.format,
+      req.userContext.userName,
+    );
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Delete('operations/order-exports/:exportNo')
+  async deleteOperationsBaseExport(
+    @Param('exportNo') exportNo: string,
+    @Req() req: Request,
+    @Body() body: DeleteBaseExportRequest,
+  ): Promise<BaseExportView> {
+    return this.purchaseService.deleteOperationsBaseExport(
+      exportNo,
+      req.userContext.userName,
+      body.reason ?? '',
+    );
   }
 
   @NeedLogin()

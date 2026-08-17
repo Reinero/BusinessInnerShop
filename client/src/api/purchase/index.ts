@@ -6,6 +6,8 @@ import type {
   ApiErrorPayload,
   AddOperationsAdminRequest,
   AddOrderAttachmentRequest,
+  BaseExportListResponse,
+  BaseExportView,
   CatalogResponse,
   CommitSupplyImportRequest,
   InventoryOverviewResponse,
@@ -307,3 +309,25 @@ export const exportOperationsOrders = async (
   anchor.remove();
   URL.revokeObjectURL(objectUrl);
 };
+
+export const listOperationsBaseExports = async (): Promise<BaseExportListResponse> =>
+  request<BaseExportListResponse>({
+    url: '/api/purchase/operations/order-exports',
+    method: 'GET',
+  });
+
+export const createOperationsBaseExport = async (
+  format: OperationsOrderExportFormat,
+): Promise<BaseExportView> => request<BaseExportView>({
+  url: '/api/purchase/operations/order-exports',
+  method: 'POST',
+  data: { format },
+});
+
+export const deleteOperationsBaseExport = async (
+  exportNo: string,
+): Promise<BaseExportView> => request<BaseExportView>({
+  url: `/api/purchase/operations/order-exports/${encodeURIComponent(exportNo)}`,
+  method: 'DELETE',
+  data: { reason: '管理员在运营台作废导出副本' },
+});

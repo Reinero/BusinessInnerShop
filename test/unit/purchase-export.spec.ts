@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 
 import {
   buildOperationsOrdersWorkbook,
+  buildOperationsExportRecords,
   formatBeijingDateTime,
   logisticsHeaders,
   type PurchaseExportLine,
@@ -34,6 +35,14 @@ const confirmedLine: PurchaseExportLine = {
   shippingFee: 5,
   payableAmount: 35,
   confirmerName: '确认管理员',
+  attachments: [{
+    id: 'attachment-1',
+    fileName: '付款截图.png',
+    mimeType: 'image/png',
+    fileSize: 1024,
+    url: 'https://example.com/payment.png',
+    createdAt: '2026-08-11T06:22:30.000Z',
+  }],
 };
 
 const readRows = (buffer: Buffer): unknown[][] => {
@@ -83,5 +92,14 @@ describe('buildOperationsOrdersWorkbook', () => {
     ]));
 
     expect(rows).toHaveLength(1);
+  });
+
+  it('Base 记录映射与本地物流格式保持同一列结构', () => {
+    const records = buildOperationsExportRecords('LOGISTICS', [confirmedLine]);
+
+    expect(Object.keys(records[0])).toEqual([...logisticsHeaders]);
+    expect(records[0]['生产批次']).toBe('BATCH-202608');
+    expect(records[0]['生产日期']).toBe('2026-08-01');
+    expect(records[0]['业务员']).toBe('确认管理员');
   });
 });

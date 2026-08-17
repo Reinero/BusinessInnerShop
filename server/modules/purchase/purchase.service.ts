@@ -30,6 +30,8 @@ import {
   type CatalogResponse,
   type AddOperationsAdminRequest,
   type AddOrderAttachmentRequest,
+  type BaseExportListResponse,
+  type BaseExportView,
   type CommitSupplyImportRequest,
   type InventoryBatchOverviewItem,
   type InventoryOverviewItem,
@@ -1402,8 +1404,8 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
 
   getOperationsBaseSync(): OperationsBaseSyncView {
     return {
-      baseUrl: 'https://s02uo5xtawt.feishu.cn/base/IeUObgQcQaUDjsszpmHcvFxgnOc',
-      baseToken: 'IeUObgQcQaUDjsszpmHcvFxgnOc',
+      baseUrl: this.baseSyncService.getBaseUrl(),
+      baseToken: this.baseSyncService.getBaseToken(),
       supplyTableId: 'tblqNw7OPd0AjP4U',
       inventoryTableId: 'tblZ40WkwC2P2nRq',
       syncMode: this.baseSyncService.isConfigured() ? 'INITIALIZED' : 'CREDENTIAL_REQUIRED',
@@ -1414,10 +1416,46 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   async exportOperationsOrders(formatInput: string): Promise<Buffer> {
+    const format: OperationsOrderExportFormat = this.normalizeExportFormat(formatInput);
+    const exportLines: PurchaseExportLine[] = await this.buildOperationsExportLines();
+    return buildOperationsOrdersWorkbook(format, exportLines);
+  }
+
+  async createOperationsBaseExport(
+    formatInput: string,
+    actorName: string,
+  ): Promise<BaseExportView> {
+    const format: OperationsOrderExportFormat = this.normalizeExportFormat(formatInput);
+    const exportLines: PurchaseExportLine[] = await this.buildOperationsExportLines();
+    return this.baseSyncService.createOrderExport(format, exportLines, actorName);
+  }
+
+  async listOperationsBaseExports(): Promise<BaseExportListResponse> {
+    return this.baseSyncService.listOrderExports();
+  }
+
+  async deleteOperationsBaseExport(
+    exportNo: string,
+    actorName: string,
+    reason: string,
+  ): Promise<BaseExportView> {
+    const normalizedExportNo: string = String(exportNo ?? '').trim();
+    if (!normalizedExportNo) throw new BadRequestException('导出编号不能为空');
+    return this.baseSyncService.deleteOrderExport(
+      normalizedExportNo,
+      actorName,
+      String(reason ?? '').trim(),
+    );
+  }
+
+  private normalizeExportFormat(formatInput: string): OperationsOrderExportFormat {
     if (!OPERATIONS_ORDER_EXPORT_FORMATS.includes(formatInput as OperationsOrderExportFormat)) {
       throw new BadRequestException('不支持的供货订单导出格式');
     }
-    const format: OperationsOrderExportFormat = formatInput as OperationsOrderExportFormat;
+    return formatInput as OperationsOrderExportFormat;
+  }
+
+  private async buildOperationsExportLines(): Promise<PurchaseExportLine[]> {
     const rows: OrderRow[] = await this.db
       .select()
       .from(orders)
@@ -1521,10 +1559,18 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
           shippingFee: order.shippingFeeCents / 100,
           payableAmount: order.payableAmountCents / 100,
           confirmerName: confirmerByOrderId.get(order.id) ?? '',
+          attachments: order.attachments.map((attachment) => ({
+            id: attachment.id,
+            fileName: attachment.fileName,
+            mimeType: attachment.mimeType,
+            fileSize: attachment.fileSize,
+            url: attachment.url,
+            createdAt: attachment.createdAt,
+          })),
         }));
       })
     ));
-    return buildOperationsOrdersWorkbook(format, exportLines);
+    return exportLines;
   }
 
   private normalizeProductMutation(

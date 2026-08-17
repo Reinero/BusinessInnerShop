@@ -19,6 +19,38 @@ export type OrderAction = (typeof ORDER_ACTIONS)[number];
 export const OPERATIONS_ORDER_EXPORT_FORMATS = ['STANDARD', 'LOGISTICS'] as const;
 export type OperationsOrderExportFormat = (typeof OPERATIONS_ORDER_EXPORT_FORMATS)[number];
 
+export const OPERATIONS_ORDER_EXPORT_DESTINATIONS = ['LOCAL', 'FEISHU_BASE'] as const;
+export type OperationsOrderExportDestination =
+  (typeof OPERATIONS_ORDER_EXPORT_DESTINATIONS)[number];
+
+export type BaseExportStatus = 'CREATING' | 'COMPLETED' | 'FAILED' | 'DELETED';
+
+export interface CreateBaseExportRequest {
+  format: OperationsOrderExportFormat;
+}
+
+export interface BaseExportView {
+  exportNo: string;
+  format: OperationsOrderExportFormat;
+  status: BaseExportStatus;
+  actorName: string;
+  createdAt: string;
+  completedAt: string | null;
+  deletedAt: string | null;
+  detailCount: number;
+  attachmentCount: number;
+  baseUrl: string;
+  message: string;
+}
+
+export interface BaseExportListResponse {
+  exports: BaseExportView[];
+}
+
+export interface DeleteBaseExportRequest {
+  reason?: string;
+}
+
 export interface PurchaseSettingsView {
   minimumRegularQty: number;
   baseShippingFeeCents: number;
