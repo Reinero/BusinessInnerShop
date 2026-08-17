@@ -28,6 +28,7 @@ const INVENTORY_TABLE_ID = 'tblZ40WkwC2P2nRq';
 const OPEN_API = 'https://open.feishu.cn/open-apis';
 const BATCH_SIZE = 200;
 const MAX_SINGLE_MEDIA_BYTES = 20 * 1024 * 1024;
+const ATTACHMENT_UPLOAD_CONCURRENCY = 4;
 
 const TABLE_NAMES = {
   batch: '导出批次',
@@ -100,6 +101,20 @@ export const buildFeishuPaymentAttachmentFields = (
   fileToken: string,
 ): Record<string, unknown> => ({
   付款凭证: [{ file_token: fileToken }],
+});
+
+export const buildFeishuPaymentAttachmentRecord = (
+  exportNo: string,
+  attachment: { orderNo: string; buyerName: string; file: PurchaseExportAttachment },
+  fileToken: string,
+): Record<string, unknown> => ({
+  导出编号: exportNo,
+  订单号: attachment.orderNo,
+  员工姓名: attachment.buyerName,
+  文件名: attachment.file.fileName,
+  文件类型: attachment.file.mimeType,
+  上传时间: Date.parse(attachment.file.createdAt),
+  ...buildFeishuPaymentAttachmentFields(fileToken),
 });
 
 @Injectable()
@@ -385,22 +400,39 @@ export class FeishuBaseSyncService {
     exportNo: string,
     attachments: Array<{ orderNo: string; buyerName: string; file: PurchaseExportAttachment }>,
   ): Promise<void> {
-    for (const attachment of attachments) {
-      const record: BaseRecord = await this.createSingleRecord(tableId, {
-        导出编号: exportNo,
-        订单号: attachment.orderNo,
-        员工姓名: attachment.buyerName,
-        文件名: attachment.file.fileName,
-        文件类型: attachment.file.mimeType,
-        上传时间: Date.parse(attachment.file.createdAt),
-      });
-      const fileToken: string = await this.uploadAttachment(attachment.file);
-      await this.updateSingleRecord(
-        tableId,
-        record.record_id,
-        buildFeishuPaymentAttachmentFields(fileToken),
-      );
-    }
+    const fieldsList: Array<Record<string, unknown>> = await this.mapWithConcurrency(
+      attachments,
+      ATTACHMENT_UPLOAD_CONCURRENCY,
+      async (
+        attachment: { orderNo: string; buyerName: string; file: PurchaseExportAttachment },
+      ): Promise<Record<string, unknown>> => {
+        const fileToken: string = await this.uploadAttachment(attachment.file);
+        return buildFeishuPaymentAttachmentRecord(exportNo, attachment, fileToken);
+      },
+    );
+    await this.batchCreateRecords(tableId, fieldsList);
+  }
+
+  private async mapWithConcurrency<Input, Output>(
+    items: Input[],
+    concurrency: number,
+    worker: (item: Input) => Promise<Output>,
+  ): Promise<Output[]> {
+    const results: Output[] = new Array<Output>(items.length);
+    let nextIndex = 0;
+    const runWorker = async (): Promise<void> => {
+      while (nextIndex < items.length) {
+        const index: number = nextIndex;
+        nextIndex += 1;
+        results[index] = await worker(items[index]);
+      }
+    };
+    const workerCount: number = Math.min(concurrency, items.length);
+    await Promise.all(Array.from(
+      { length: workerCount },
+      (): Promise<void> => runWorker(),
+    ));
+    return results;
   }
 
   private collectAttachments(
