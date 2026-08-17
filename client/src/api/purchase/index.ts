@@ -12,6 +12,7 @@ import type {
   OperationsAdminListResponse,
   OperationsBaseSyncView,
   OperationsOrderExportFormat,
+  PurchaseActivityView,
   PurchaseIdentityListResponse,
   OrderAction,
   OrderActionResponse,
@@ -25,6 +26,7 @@ import type {
   SupplyImportCommitResponse,
   SupplyImportPreviewResponse,
   SyncOperationsAdminProfilesRequest,
+  UpdatePurchaseActivityRequest,
 } from '@shared/api.interface';
 
 class PurchaseApiError extends Error {
@@ -139,6 +141,20 @@ export const syncOperationsAdminProfiles = async (
 ): Promise<OperationsAdminListResponse> => request<OperationsAdminListResponse>({
   url: '/api/purchase/operations/admins/profiles',
   method: 'POST',
+  data: payload,
+});
+
+export const getPurchaseActivity = async (): Promise<PurchaseActivityView> =>
+  request<PurchaseActivityView>({
+    url: '/api/purchase/activity',
+    method: 'GET',
+  });
+
+export const updatePurchaseActivity = async (
+  payload: UpdatePurchaseActivityRequest,
+): Promise<PurchaseActivityView> => request<PurchaseActivityView>({
+  url: '/api/purchase/operations/activity',
+  method: 'PATCH',
   data: payload,
 });
 

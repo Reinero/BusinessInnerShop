@@ -28,6 +28,15 @@ export interface PurchaseSettingsView {
   shippingRegion: string;
 }
 
+export interface PurchaseActivityView {
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface UpdatePurchaseActivityRequest {
+  enabled: boolean;
+}
+
 export interface ProductSummary {
   id: string;
   skuCode: string;

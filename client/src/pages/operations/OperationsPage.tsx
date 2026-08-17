@@ -14,6 +14,7 @@ import {
   MapPin,
   PackageCheck,
   Phone,
+  Power,
   RefreshCw,
   RotateCcw,
   Paperclip,
@@ -28,6 +29,7 @@ import type {
   InventoryOverviewResponse,
   OperationsAdminView,
   OperationsOrderExportFormat,
+  PurchaseActivityView,
   OrderAttachmentView,
   OrderAction,
   OrderStatus,
@@ -61,6 +63,7 @@ import {
   DialogTitle,
 } from '@client/src/components/ui/dialog';
 import { Skeleton } from '@client/src/components/ui/skeleton';
+import { Switch } from '@client/src/components/ui/switch';
 import ProductManagementPanel from './ProductManagementPanel';
 import SupplyImportPanel from './SupplyImportPanel';
 
@@ -125,7 +128,9 @@ const OperationsPage = () => {
   const currentUser = useCurrentUserProfile();
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [inventory, setInventory] = useState<InventoryOverviewResponse | null>(null);
+  const [activity, setActivity] = useState<PurchaseActivityView | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [updatingActivity, setUpdatingActivity] = useState<boolean>(false);
   const [processingOrderId, setProcessingOrderId] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
   const [exportDialogOpen, setExportDialogOpen] = useState<boolean>(false);
@@ -142,13 +147,16 @@ const OperationsPage = () => {
   const loadData = async (): Promise<void> => {
     try {
       setLoading(true);
-      const [ordersResponse, inventoryResponse, identitiesResponse] = await Promise.all([
+      const [ordersResponse, inventoryResponse, identitiesResponse, activityResponse] =
+        await Promise.all([
         purchase.listOperationsOrders(),
         purchase.getInventoryOverview(),
         purchase.listPurchaseIdentities(),
+        purchase.getPurchaseActivity(),
       ]);
       setOrders(ordersResponse.orders);
       setInventory(inventoryResponse);
+      setActivity(activityResponse);
       setAdmins(await resolveAdminProfiles(identitiesResponse.admins));
       setAdminBroadScope(identitiesResponse.adminBroadScope);
     } catch (error: unknown) {
@@ -264,7 +272,20 @@ const OperationsPage = () => {
     }
   };
 
-  if (loading || !inventory) {
+  const toggleActivity = async (enabled: boolean): Promise<void> => {
+    try {
+      setUpdatingActivity(true);
+      const response: PurchaseActivityView = await purchase.updatePurchaseActivity({ enabled });
+      setActivity(response);
+      toast.success(enabled ? '内购活动已开启，员工可以正常访问' : '内购活动已关闭，员工入口已停用');
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '活动状态更新失败');
+    } finally {
+      setUpdatingActivity(false);
+    }
+  };
+
+  if (loading || !inventory || !activity) {
     return (
       <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -297,6 +318,25 @@ const OperationsPage = () => {
           <p className="mt-2 text-muted-foreground">{activeOrders} 笔处理中订单 · 所有库存变化均记录不可变流水</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <div className={`flex items-center gap-3 rounded-full border px-4 py-2 shadow-sm ${
+            activity.enabled
+              ? 'border-[#08a7b4]/25 bg-white text-[#075b67]'
+              : 'border-destructive/20 bg-destructive/5 text-destructive'
+          }`}>
+            <Power className="size-4" />
+            <div className="leading-tight">
+              <p className="text-xs font-medium">内购活动</p>
+              <p className="text-[11px] opacity-75">{activity.enabled ? '员工入口开放中' : '仅管理员可访问'}</p>
+            </div>
+            <span className="min-w-7 text-xs font-bold">{activity.enabled ? 'ON' : 'OFF'}</span>
+            <Switch
+              checked={activity.enabled}
+              disabled={updatingActivity}
+              aria-label="切换内购活动状态"
+              onCheckedChange={(checked: boolean) => void toggleActivity(checked)}
+              className="data-[state=checked]:bg-[#08a7b4]"
+            />
+          </div>
           <Button className="rounded-full bg-[#08a7b4] text-white hover:bg-[#078e98]" type="button" onClick={() => setExportDialogOpen(true)} disabled={exporting}>
             <FileSpreadsheet />{exporting ? '正在导出…' : '导出供货 Excel'}
           </Button>

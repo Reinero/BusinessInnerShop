@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -26,6 +27,7 @@ import type {
   OperationsAdminListResponse,
   OperationsBaseSyncView,
   OperationsOrderExportFormat,
+  PurchaseActivityView,
   PurchaseIdentityListResponse,
   OrderActionRequest,
   OrderActionResponse,
@@ -39,6 +41,7 @@ import type {
   SubmitOrderRequest,
   SubmitOrderResponse,
   SyncOperationsAdminProfilesRequest,
+  UpdatePurchaseActivityRequest,
 } from '@shared/api.interface';
 import { PurchaseService, type UploadedSpreadsheet } from './purchase.service';
 
@@ -50,6 +53,12 @@ export class PurchaseController {
   @Get('catalog')
   async getCatalog(): Promise<CatalogResponse> {
     return this.purchaseService.getCatalog();
+  }
+
+  @NeedLogin()
+  @Get('activity')
+  async getPurchaseActivity(): Promise<PurchaseActivityView> {
+    return this.purchaseService.getPurchaseActivity();
   }
 
   @NeedLogin()
@@ -233,6 +242,15 @@ export class PurchaseController {
   @Get('operations/orders')
   async listOperationsOrders(): Promise<OrderListResponse> {
     return this.purchaseService.listOperationsOrders();
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Patch('operations/activity')
+  async updatePurchaseActivity(
+    @Body() body: UpdatePurchaseActivityRequest,
+  ): Promise<PurchaseActivityView> {
+    return this.purchaseService.updatePurchaseActivity(body.enabled);
   }
 
   @NeedLogin()

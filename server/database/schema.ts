@@ -351,6 +351,7 @@ export const purchaseSettings = pgTable("purchase_settings", {
   maximumQtyPerSku: integer("maximum_qty_per_sku").notNull().default(99),
   shippingRegion: varchar("shipping_region", { length: 128 }).notNull().default('广东省内'),
   updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  activityEnabled: boolean("activity_enabled").notNull().default(true),
 });
 
 export const inventoryBatches = pgTable("inventory_batches", {
@@ -360,7 +361,6 @@ export const inventoryBatches = pgTable("inventory_batches", {
   sourceRow: integer("source_row").notNull().unique(),
   productionDate: date("production_date"),
   expiryDate: date("expiry_date"),
-  isActive: boolean("is_active").notNull().default(true),
   initialQty: integer("initial_qty").notNull(),
   availableQty: integer("available_qty").notNull(),
   reservedQty: integer("reserved_qty").notNull().default(0),
@@ -368,10 +368,12 @@ export const inventoryBatches = pgTable("inventory_batches", {
   version: integer("version").notNull().default(0),
   createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  isActive: boolean("is_active").notNull().default(true),
 }, (table) => [
   uniqueIndex("inventory_batches_batch_code_key").on(table.batchCode),
   uniqueIndex("inventory_batches_source_row_key").on(table.sourceRow),
   index("inventory_batches_product_fefo_idx").on(table.productId, table.expiryDate, table.productionDate, table.id),
+  index("inventory_batches_sellable_idx").on(table.productId, table.isActive, table.expiryDate, table.productionDate, table.id),
   foreignKey({
     columns: [table.productId],
     foreignColumns: [products.id],

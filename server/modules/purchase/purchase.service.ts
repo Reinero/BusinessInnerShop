@@ -36,6 +36,7 @@ import {
   type InventoryOverviewResponse,
   type OperationsAdminListResponse,
   type OperationsAdminView,
+  type PurchaseActivityView,
   type PurchaseIdentityListResponse,
   type OrderAction,
   type OrderActionResponse,
@@ -408,6 +409,45 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     return name['zh_cn'] ?? name['2052'] ?? Object.values(name)[0] ?? '未命名员工';
   }
 
+  async getPurchaseActivity(): Promise<PurchaseActivityView> {
+    const settingsRows: Pick<PurchaseSettingsRow, 'activityEnabled' | 'updatedAt'>[] =
+      await this.db
+        .select({
+          activityEnabled: purchaseSettings.activityEnabled,
+          updatedAt: purchaseSettings.updatedAt,
+        })
+        .from(purchaseSettings)
+        .where(eq(purchaseSettings.id, 1))
+        .limit(1);
+    const settings = settingsRows[0];
+    if (!settings) throw new NotFoundException('内购规则尚未配置');
+    return {
+      enabled: settings.activityEnabled,
+      updatedAt: settings.updatedAt.toISOString(),
+    };
+  }
+
+  async updatePurchaseActivity(enabled: boolean): Promise<PurchaseActivityView> {
+    if (typeof enabled !== 'boolean') {
+      throw new BadRequestException('活动状态必须是布尔值');
+    }
+    const updatedRows: Pick<PurchaseSettingsRow, 'activityEnabled' | 'updatedAt'>[] =
+      await this.db
+        .update(purchaseSettings)
+        .set({ activityEnabled: enabled, updatedAt: new Date() })
+        .where(eq(purchaseSettings.id, 1))
+        .returning({
+          activityEnabled: purchaseSettings.activityEnabled,
+          updatedAt: purchaseSettings.updatedAt,
+        });
+    const settings = updatedRows[0];
+    if (!settings) throw new NotFoundException('内购规则尚未配置');
+    return {
+      enabled: settings.activityEnabled,
+      updatedAt: settings.updatedAt.toISOString(),
+    };
+  }
+
   async getCatalog(): Promise<CatalogResponse> {
     await this.expireUnfinishedOrders();
     const rows: CatalogAggregateRow[] = await this.db
@@ -503,11 +543,29 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
         ),
       )
       .limit(1);
-    const replayed: boolean = existingRows.length > 0;
+    const existing: OrderRow | undefined = existingRows[0];
+    if (existing) {
+      if (existing.requestHash !== requestHash) {
+        throw new ConflictException('同一幂等键不能提交不同的购物车');
+      }
+      return {
+        order: await this.buildOrderView(existing),
+        replayed: true,
+      };
+    }
 
     let created: OrderRow | undefined;
     try {
       created = await this.db.transaction(async (tx) => {
+        const activityRows: Pick<PurchaseSettingsRow, 'activityEnabled'>[] = await tx
+          .select({ activityEnabled: purchaseSettings.activityEnabled })
+          .from(purchaseSettings)
+          .where(eq(purchaseSettings.id, 1))
+          .limit(1)
+          .for('share');
+        if (!activityRows[0]?.activityEnabled) {
+          throw new ConflictException('本期员工内购活动已结束，暂时无法提交新订单');
+        }
         await tx.insert(orderSubmitCommands).values({
           buyerId,
           buyerName: buyerName || '飞书员工',
@@ -532,11 +590,11 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     }
     if (!created) throw new ConflictException('订单提交结果尚未生成，请稍后重试');
 
-    if (!replayed) await this.syncInventoryToBase();
+    await this.syncInventoryToBase();
 
     return {
       order: await this.buildOrderView(created),
-      replayed,
+      replayed: false,
     };
   }
 

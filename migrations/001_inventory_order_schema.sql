@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS purchase_settings (
   sample_fee_cents integer NOT NULL DEFAULT 50 CHECK (sample_fee_cents >= 0),
   maximum_qty_per_sku integer NOT NULL DEFAULT 99 CHECK (maximum_qty_per_sku > 0),
   shipping_region varchar(128) NOT NULL DEFAULT '广东省内',
+  activity_enabled boolean NOT NULL DEFAULT true,
   updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
