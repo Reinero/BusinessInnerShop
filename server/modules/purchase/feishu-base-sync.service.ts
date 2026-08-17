@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import axios, { type AxiosResponse } from 'axios';
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 
 import type {
   BaseExportListResponse,
@@ -94,8 +94,13 @@ interface ExportTableSet {
   standard: BaseTable;
   logistics: BaseTable;
   attachment: BaseTable;
-  attachmentFieldId: string;
 }
+
+export const buildFeishuPaymentAttachmentFields = (
+  fileToken: string,
+): Record<string, unknown> => ({
+  付款凭证: [{ file_token: fileToken }],
+});
 
 @Injectable()
 export class FeishuBaseSyncService {
@@ -146,7 +151,6 @@ export class FeishuBaseSyncService {
       ));
       await this.createAttachmentRecords(
         tables.attachment.table_id,
-        tables.attachmentFieldId,
         exportNo,
         attachments,
       );
@@ -162,9 +166,10 @@ export class FeishuBaseSyncService {
       });
     } catch (error: unknown) {
       const message: string = this.errorMessage(error);
+      const cleaned: boolean = await this.safelyDeleteExportChildren(tables, exportNo);
       await this.safelyUpdateRecord(tables.batch.table_id, batchRecord.record_id, {
         状态: 'FAILED',
-        说明: message.slice(0, 500),
+        说明: `${message.slice(0, 420)}；${cleaned ? '已自动清理导出副本' : '自动清理未完成，请管理员作废该批次'}`,
       });
       throw error;
     }
@@ -194,14 +199,7 @@ export class FeishuBaseSyncService {
       this.toText(record.fields['导出编号']) === exportNo
     ));
     if (!batchRecord) throw new Error('未找到对应的多维表格导出批次');
-    const childTables: BaseTable[] = [tables.standard, tables.logistics, tables.attachment];
-    for (const table of childTables) {
-      const records: BaseRecord[] = await this.listRecords(table.table_id);
-      const recordIds: string[] = records
-        .filter((record: BaseRecord) => this.toText(record.fields['导出编号']) === exportNo)
-        .map((record: BaseRecord) => record.record_id);
-      await this.batchDeleteRecords(table.table_id, recordIds);
-    }
+    await this.deleteExportChildren(tables, exportNo);
     const deletedAt: number = Date.now();
     await this.updateSingleRecord(tables.batch.table_id, batchRecord.record_id, {
       状态: 'DELETED',
@@ -326,7 +324,7 @@ export class FeishuBaseSyncService {
       (field: BaseField) => field.field_name === '付款凭证',
     );
     if (!attachmentField) throw new Error('付款凭证表缺少附件字段');
-    return { batch, standard, logistics, attachment, attachmentFieldId: attachmentField.field_id };
+    return { batch, standard, logistics, attachment };
   }
 
   private async ensureDetailTable(name: string, headers: string[]): Promise<BaseTable> {
@@ -384,7 +382,6 @@ export class FeishuBaseSyncService {
 
   private async createAttachmentRecords(
     tableId: string,
-    attachmentFieldId: string,
     exportNo: string,
     attachments: Array<{ orderNo: string; buyerName: string; file: PurchaseExportAttachment }>,
   ): Promise<void> {
@@ -398,9 +395,11 @@ export class FeishuBaseSyncService {
         上传时间: Date.parse(attachment.file.createdAt),
       });
       const fileToken: string = await this.uploadAttachment(attachment.file);
-      await this.updateSingleRecord(tableId, record.record_id, {
-        [attachmentFieldId]: [{ file_token: fileToken }],
-      });
+      await this.updateSingleRecord(
+        tableId,
+        record.record_id,
+        buildFeishuPaymentAttachmentFields(fileToken),
+      );
     }
   }
 
@@ -453,7 +452,7 @@ export class FeishuBaseSyncService {
       },
     );
     if (response.data.code !== 0 || !response.data.data?.file_token) {
-      throw new Error(`飞书附件上传失败：${response.data.msg}`);
+      throw new BadGatewayException(`飞书付款附件上传失败：${response.data.msg}`);
     }
     return response.data.data.file_token;
   }
@@ -514,6 +513,30 @@ export class FeishuBaseSyncService {
         `/bitable/v1/apps/${this.getBaseToken()}/tables/${tableId}/records/batch_delete`,
         { records: recordIds.slice(offset, offset + BATCH_SIZE) },
       );
+    }
+  }
+
+  private async deleteExportChildren(tables: ExportTableSet, exportNo: string): Promise<void> {
+    const childTables: BaseTable[] = [tables.standard, tables.logistics, tables.attachment];
+    for (const table of childTables) {
+      const records: BaseRecord[] = await this.listRecords(table.table_id);
+      const recordIds: string[] = records
+        .filter((record: BaseRecord) => this.toText(record.fields['导出编号']) === exportNo)
+        .map((record: BaseRecord) => record.record_id);
+      await this.batchDeleteRecords(table.table_id, recordIds);
+    }
+  }
+
+  private async safelyDeleteExportChildren(
+    tables: ExportTableSet,
+    exportNo: string,
+  ): Promise<boolean> {
+    try {
+      await this.deleteExportChildren(tables, exportNo);
+      return true;
+    } catch (error: unknown) {
+      this.logger.error(`自动清理多维表格导出副本失败：${exportNo}`, this.errorStack(error));
+      return false;
     }
   }
 
@@ -600,9 +623,13 @@ export class FeishuBaseSyncService {
     }
     if (response.data.code !== 0) {
       if ([91403, 1254302].includes(response.data.code)) {
-        throw new Error('飞书应用无权管理该多维表格，请在 Base 中通过“添加文档应用”授予可管理权限');
+        throw new BadGatewayException(
+          '飞书应用无权管理该多维表格，请在 Base 中通过“添加文档应用”授予可管理权限',
+        );
       }
-      throw new Error(`飞书 Base API ${response.data.code}: ${response.data.msg}`);
+      throw new BadGatewayException(
+        `飞书多维表格写入失败（${response.data.code}: ${response.data.msg}）`,
+      );
     }
     return response.data;
   }
@@ -619,7 +646,7 @@ export class FeishuBaseSyncService {
       app_secret: this.getAppSecret(),
     }, { timeout: 10_000 });
     if (response.data.code !== 0 || !response.data.tenant_access_token) {
-      throw new Error(`飞书应用凭证无效：${response.data.msg}`);
+      throw new ServiceUnavailableException(`飞书应用凭证无效：${response.data.msg}`);
     }
     this.accessToken = response.data.tenant_access_token;
     this.accessTokenExpiresAt = Date.now()
@@ -637,7 +664,9 @@ export class FeishuBaseSyncService {
 
   private assertConfigured(): void {
     if (!this.isConfigured()) {
-      throw new Error('请配置 FEISHU_APP_ID、FEISHU_APP_SECRET 和 FEISHU_BASE_TOKEN');
+      throw new ServiceUnavailableException(
+        '飞书多维表格导出尚未配置，请联系管理员检查应用环境变量',
+      );
     }
   }
 
