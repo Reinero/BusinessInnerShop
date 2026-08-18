@@ -145,6 +145,7 @@ interface OrderExportAllocation {
 }
 
 const SHIPPING_INFO_TIMEOUT_MINUTES = 30;
+const OPERATIONS_ORDER_QUERY_LIMIT = 5000;
 
 @Injectable()
 export class PurchaseService implements OnModuleInit, OnModuleDestroy {
@@ -856,7 +857,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .select()
       .from(orders)
       .orderBy(desc(orders.createdAt), desc(orders.id))
-      .limit(100);
+      .limit(OPERATIONS_ORDER_QUERY_LIMIT);
     return { orders: await this.buildOrderViews(rows) };
   }
 
@@ -1461,7 +1462,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .from(orders)
       .where(ne(orders.status, 'CANCELLED'))
       .orderBy(asc(orders.createdAt), asc(orders.id))
-      .limit(5000);
+      .limit(OPERATIONS_ORDER_QUERY_LIMIT);
     const orderViews: OrderView[] = await this.buildOrderViews(rows);
     const orderIds: string[] = rows.map((row: OrderRow) => row.id);
     const [allocationRows, confirmationRows] = orderIds.length > 0
