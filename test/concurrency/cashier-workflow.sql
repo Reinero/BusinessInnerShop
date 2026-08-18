@@ -23,8 +23,8 @@ BEGIN
     order_id, action, actor_id, is_admin, idempotency_key
   )
   VALUES (
-    v_order_id, 'CASHIER_CONFIRM', 'acceptance-cashier', true,
-    v_key || '_cashier'
+    v_order_id, 'CONFIRM', 'acceptance-admin', true,
+    v_key || '_confirm'
   );
 
   SELECT status INTO STRICT v_status FROM orders WHERE id = v_order_id;
@@ -36,7 +36,8 @@ BEGIN
     order_id, action, actor_id, is_admin, idempotency_key
   )
   VALUES (
-    v_order_id, 'CONFIRM', 'acceptance-admin', true, v_key || '_confirm'
+    v_order_id, 'CASHIER_CONFIRM', 'acceptance-cashier', true,
+    v_key || '_cashier'
   );
 
   SELECT status INTO STRICT v_status FROM orders WHERE id = v_order_id;

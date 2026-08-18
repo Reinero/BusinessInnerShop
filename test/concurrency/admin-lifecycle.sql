@@ -1,3 +1,5 @@
+BEGIN;
+
 DO $$
 DECLARE
   v_product_ids uuid[];
@@ -46,10 +48,10 @@ BEGIN
     INSERT INTO order_action_commands(
       order_id, action, actor_id, is_admin, idempotency_key
     ) VALUES (
-      v_order_id, 'CASHIER_CONFIRM', 'acceptance-cashier', true,
-      v_key || '_cashier_confirm_blocked'
+      v_order_id, 'CONFIRM', 'acceptance-admin', true,
+      v_key || '_confirm_blocked'
     );
-    RAISE EXCEPTION 'TEST_FAILED: cashier confirm must require shipping information';
+    RAISE EXCEPTION 'TEST_FAILED: order confirmation must require shipping information';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM NOT LIKE '%SHIPPING_INFO_REQUIRED%' THEN
       RAISE;
@@ -68,11 +70,14 @@ BEGIN
 
   INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
   VALUES (
+    v_order_id, 'CONFIRM', 'acceptance-admin', true,
+    v_key || '_confirm'
+  );
+  INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
+  VALUES (
     v_order_id, 'CASHIER_CONFIRM', 'acceptance-cashier', true,
     v_key || '_cashier_confirm'
   );
-  INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
-  VALUES (v_order_id, 'CONFIRM', 'acceptance-admin', true, v_key || '_confirm');
   INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
   VALUES (v_order_id, 'START_FULFILLMENT', 'acceptance-admin', true, v_key || '_fulfill');
   INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
@@ -123,3 +128,5 @@ WHERE o.buyer_id = 'acceptance-admin-lifecycle'
 GROUP BY o.id
 ORDER BY o.created_at DESC
 LIMIT 1;
+
+ROLLBACK;

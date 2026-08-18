@@ -28,6 +28,8 @@ import type {
   DeleteBaseExportRequest,
   BaseExportListResponse,
   BaseExportView,
+  BatchConfirmOrdersRequest,
+  BatchConfirmOrdersResponse,
   OperationsAdminListResponse,
   OperationsBaseSyncView,
   OperationsOrderExportFormat,
@@ -399,6 +401,21 @@ export class PurchaseController {
       exportNo,
       req.userContext.userName,
       body.reason ?? '',
+    );
+  }
+
+  @NeedLogin()
+  @CanRole(['purchase_ops_admin'])
+  @Post('operations/orders/batch-confirm')
+  async batchConfirmOperationsOrders(
+    @Req() req: Request,
+    @Body() body: BatchConfirmOrdersRequest,
+  ): Promise<BatchConfirmOrdersResponse> {
+    return this.purchaseService.batchConfirmOperationsOrders(
+      body.orderIds,
+      req.userContext.userId,
+      req.userContext.userName,
+      body.idempotencyKey,
     );
   }
 

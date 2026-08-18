@@ -8,8 +8,8 @@ export const ORDER_STATUSES = [
 ] as const;
 
 export const ORDER_ACTIONS = [
-  'CASHIER_CONFIRM',
   'CONFIRM',
+  'CASHIER_CONFIRM',
   'START_FULFILLMENT',
   'COMPLETE',
   'CANCEL',
@@ -196,6 +196,21 @@ export interface OrderActionRequest {
 
 export interface OrderActionResponse {
   order: OrderView;
+}
+
+export interface BatchConfirmOrdersRequest {
+  orderIds: string[];
+  idempotencyKey: string;
+}
+
+export interface BatchConfirmFailure {
+  orderId: string;
+  message: string;
+}
+
+export interface BatchConfirmOrdersResponse {
+  confirmedOrderIds: string[];
+  failures: BatchConfirmFailure[];
 }
 
 export interface InventoryOverviewItem extends ProductSummary {

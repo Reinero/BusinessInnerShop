@@ -13,6 +13,7 @@ import {
   FileText,
   FileSpreadsheet,
   ShieldCheck,
+  ListChecks,
   UserPlus,
   UserMinus,
   MapPin,
@@ -31,6 +32,8 @@ import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurre
 
 import {
   ORDER_STATUS_LABELS,
+  type BatchConfirmFailure,
+  type BatchConfirmOrdersResponse,
   type InventoryBatchOverviewItem,
   type InventoryOverviewResponse,
   type BaseExportView,
@@ -62,6 +65,7 @@ import { Badge } from '@client/src/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@client/src/components/ui/avatar';
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
+import { Checkbox } from '@client/src/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -70,6 +74,13 @@ import {
   DialogTitle,
 } from '@client/src/components/ui/dialog';
 import { Skeleton } from '@client/src/components/ui/skeleton';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@client/src/components/ui/select';
 import { Switch } from '@client/src/components/ui/switch';
 import ProductManagementPanel from './ProductManagementPanel';
 import SupplyImportPanel from './SupplyImportPanel';
@@ -92,12 +103,22 @@ interface NextAction {
 }
 
 const nextAction = (status: OrderStatus): NextAction | null => {
-  if (status === 'SUBMITTED') return { action: 'CASHIER_CONFIRM', label: '出纳确认' };
-  if (status === 'CASHIER_CONFIRMED') return { action: 'CONFIRM', label: '确认订单' };
+  if (status === 'SUBMITTED') return { action: 'CONFIRM', label: '确认订单' };
+  if (status === 'CASHIER_CONFIRMED') {
+    return { action: 'CASHIER_CONFIRM', label: '出纳确认' };
+  }
   if (status === 'CONFIRMED') return { action: 'START_FULFILLMENT', label: '开始配货' };
   if (status === 'FULFILLING') return { action: 'COMPLETE', label: '完成履约' };
   return null;
 };
+
+const ORDER_STATUS_SEQUENCE: OrderStatus[] = [
+  'SUBMITTED',
+  'CASHIER_CONFIRMED',
+  'CONFIRMED',
+  'FULFILLING',
+  'COMPLETED',
+];
 
 const resolveAdminProfiles = async (
   admins: OperationsAdminView[],
@@ -146,6 +167,8 @@ const OperationsPage = () => {
   const [selectedAdmin, setSelectedAdmin] = useState<User | null>(null);
   const [updatingAdminId, setUpdatingAdminId] = useState<string>('');
   const [orderFilter, setOrderFilter] = useState<OrderFilter>('ACTIVE');
+  const [batchConfirmMode, setBatchConfirmMode] = useState<boolean>(false);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<Set<string>>(new Set());
   const [adminExpanded, setAdminExpanded] = useState<boolean>(false);
   const [ordersExpanded, setOrdersExpanded] = useState<boolean>(true);
   const [lowStockExpanded, setLowStockExpanded] = useState<boolean>(false);
@@ -289,6 +312,94 @@ const OperationsPage = () => {
       toast.error(error instanceof Error ? error.message : '导出失败');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const toggleBatchConfirmMode = (): void => {
+    setBatchConfirmMode((current: boolean) => !current);
+    setSelectedOrderIds(new Set());
+  };
+
+  const toggleOrderSelection = (orderId: string, selected: boolean): void => {
+    if (selected && selectedOrderIds.size >= 100) {
+      toast.error('每次最多批量确认 100 笔订单');
+      return;
+    }
+    setSelectedOrderIds((current: Set<string>) => {
+      const next: Set<string> = new Set(current);
+      if (selected) next.add(orderId);
+      else next.delete(orderId);
+      return next;
+    });
+  };
+
+  const confirmSelectedOrders = async (): Promise<void> => {
+    const selectedOrders: OrderView[] = orders.filter((order: OrderView) => (
+      selectedOrderIds.has(order.id)
+      && order.status === 'SUBMITTED'
+      && Boolean(order.shippingInfo)
+    ));
+    if (selectedOrders.length === 0) {
+      toast.error('请先勾选至少一笔已登记收货信息的待确认订单');
+      return;
+    }
+
+    try {
+      setProcessingOrderId('batch-confirm');
+      const result: BatchConfirmOrdersResponse = await purchase.batchConfirmOperationsOrders({
+        orderIds: selectedOrders.map((order: OrderView) => order.id),
+        idempotencyKey: crypto.randomUUID(),
+      });
+      if (result.confirmedOrderIds.length > 0) {
+        toast.success(`已批量确认 ${result.confirmedOrderIds.length} 笔订单`);
+      }
+      if (result.failures.length > 0) {
+        const orderNoById: Map<string, string> = new Map(
+          selectedOrders.map((order: OrderView): [string, string] => (
+            [order.id, order.orderNo]
+          )),
+        );
+        const failedOrderNos: string[] = result.failures.map((failure: BatchConfirmFailure) => (
+          orderNoById.get(failure.orderId) ?? failure.orderId
+        ));
+        toast.error(`以下订单确认失败：${failedOrderNos.join('、')}`);
+      }
+      setSelectedOrderIds((current: Set<string>) => new Set(
+        [...current].filter((orderId: string) => !result.confirmedOrderIds.includes(orderId)),
+      ));
+      await loadData();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '批量确认失败');
+    } finally {
+      setProcessingOrderId('');
+    }
+  };
+
+  const changeOrderStatus = async (
+    order: OrderView,
+    targetStatus: OrderStatus,
+  ): Promise<void> => {
+    const currentIndex: number = ORDER_STATUS_SEQUENCE.indexOf(order.status);
+    const targetIndex: number = ORDER_STATUS_SEQUENCE.indexOf(targetStatus);
+    if (currentIndex < 0 || targetIndex <= currentIndex) return;
+
+    try {
+      setProcessingOrderId(order.id);
+      for (let index: number = currentIndex; index < targetIndex; index += 1) {
+        const action: NextAction | null = nextAction(ORDER_STATUS_SEQUENCE[index]);
+        if (!action) throw new Error('目标状态无法通过安全状态流到达');
+        await purchase.performOperationsAction(
+          order.id,
+          action.action,
+          crypto.randomUUID(),
+        );
+      }
+      toast.success(`订单已更新为“${statusText(targetStatus)}”`);
+      await loadData();
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : '订单状态更新失败');
+    } finally {
+      setProcessingOrderId('');
     }
   };
 
@@ -600,7 +711,7 @@ const OperationsPage = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="brand-display text-2xl font-semibold text-primary">订单履约</h2>
-            <p className="mt-1 text-sm text-muted-foreground">当前显示 {filteredOrders.length} / {orders.length} 笔 · 出纳确认 → 订单确认 → 配货 → 完成。</p>
+            <p className="mt-1 text-sm text-muted-foreground">当前显示 {filteredOrders.length} / {orders.length} 笔 · 订单确认 → 出纳确认 → 配货 → 完成。</p>
           </div>
           <Button type="button" variant="outline" aria-expanded={ordersExpanded} onClick={() => setOrdersExpanded((value) => !value)}>
             {ordersExpanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${ordersExpanded ? 'rotate-180' : ''}`} />
@@ -620,13 +731,39 @@ const OperationsPage = () => {
               {option.label}<Badge variant="secondary" className="ml-1">{option.count}</Badge>
             </Button>
           ))}
+          <Button
+            type="button"
+            size="sm"
+            variant={batchConfirmMode ? 'default' : 'outline'}
+            aria-pressed={batchConfirmMode}
+            onClick={toggleBatchConfirmMode}
+          >
+            <ListChecks />{batchConfirmMode ? '退出批量确认' : '批量确认'}
+          </Button>
+          {batchConfirmMode && (
+            <Badge variant="secondary" className="self-center">
+              已选择 {selectedOrderIds.size} 笔
+            </Badge>
+          )}
         </div>
         <div className="space-y-4" data-ai-section-type="card-list">
           {filteredOrders.map((order: OrderView) => {
             const primaryAction: NextAction | null = nextAction(order.status);
             const canCancel: boolean = order.status !== 'CANCELLED';
+            const isSelected: boolean = selectedOrderIds.has(order.id);
+            const canBatchConfirm: boolean = order.status === 'SUBMITTED'
+              && Boolean(order.shippingInfo);
+            const currentStatusIndex: number = ORDER_STATUS_SEQUENCE.indexOf(order.status);
+            const selectableStatuses: OrderStatus[] = currentStatusIndex >= 0
+              ? ORDER_STATUS_SEQUENCE.slice(currentStatusIndex)
+              : [];
             return (
-              <Card key={order.id} className="brand-page-card rounded-2xl">
+              <Card
+                key={order.id}
+                className={`brand-page-card rounded-2xl transition-colors ${
+                  isSelected ? 'border-[#078d99] bg-[#e0f4f2] shadow-md' : ''
+                }`}
+              >
                 <CardHeader className="flex-row flex-wrap items-start justify-between gap-4 space-y-0">
                   <div>
                     <CardTitle className="text-lg">{order.orderNo}</CardTitle>
@@ -634,7 +771,19 @@ const OperationsPage = () => {
                       {order.buyerName} · {dayjs(order.createdAt).format('MM-DD HH:mm')} · {order.totalItemQty} 件
                     </p>
                   </div>
-                  <Badge variant={order.status === 'CANCELLED' ? 'outline' : 'secondary'}>{statusText(order.status)}</Badge>
+                  <div className="flex items-center gap-3">
+                    {batchConfirmMode && order.status === 'SUBMITTED' && (
+                      <Checkbox
+                        checked={isSelected}
+                        disabled={!canBatchConfirm || processingOrderId === 'batch-confirm'}
+                        aria-label={`选择订单 ${order.orderNo}`}
+                        onCheckedChange={(checked: boolean | 'indeterminate') => (
+                          toggleOrderSelection(order.id, checked === true)
+                        )}
+                      />
+                    )}
+                    <Badge variant={order.status === 'CANCELLED' ? 'outline' : 'secondary'}>{statusText(order.status)}</Badge>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="text-sm text-muted-foreground">
@@ -686,10 +835,38 @@ const OperationsPage = () => {
                   </div>
                   <div className="flex flex-wrap justify-end gap-2">
                   <div className="flex flex-wrap gap-2">
+                    <Select
+                      value={order.status}
+                      disabled={batchConfirmMode
+                        || processingOrderId !== ''
+                        || selectableStatuses.length <= 1
+                        || (order.status === 'SUBMITTED' && !order.shippingInfo)}
+                      onValueChange={(value: string) => {
+                        const targetStatus: OrderStatus | undefined = selectableStatuses.find(
+                          (status: OrderStatus) => status === value,
+                        );
+                        if (targetStatus) void changeOrderStatus(order, targetStatus);
+                      }}
+                    >
+                      <SelectTrigger aria-label={`调整订单 ${order.orderNo} 的状态`}>
+                        <SelectValue placeholder="订单状态" />
+                      </SelectTrigger>
+                      <SelectContent align="end">
+                        {selectableStatuses.map((status: OrderStatus, index: number) => (
+                          <SelectItem key={status} value={status} disabled={index === 0}>
+                            {statusText(status)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     {canCancel && (
                       <AlertDialog>
                         <AlertDialogTrigger asChild>
-                          <Button type="button" variant="outline" disabled={processingOrderId === order.id}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={batchConfirmMode || processingOrderId !== ''}
+                          >
                             <RotateCcw />取消并恢复库存
                           </Button>
                         </AlertDialogTrigger>
@@ -712,12 +889,25 @@ const OperationsPage = () => {
                     {primaryAction && (
                       <Button
                         type="button"
-                        disabled={processingOrderId === order.id
-                          || (primaryAction.action === 'CASHIER_CONFIRM' && !order.shippingInfo)}
-                        onClick={() => void performAction(order.id, primaryAction.action)}
+                        disabled={processingOrderId !== ''
+                          || (primaryAction.action === 'CONFIRM' && !order.shippingInfo)
+                          || (batchConfirmMode
+                            && primaryAction.action === 'CONFIRM'
+                            && selectedOrderIds.size === 0)}
+                        onClick={() => {
+                          if (batchConfirmMode && primaryAction.action === 'CONFIRM') {
+                            void confirmSelectedOrders();
+                            return;
+                          }
+                          void performAction(order.id, primaryAction.action);
+                        }}
                       >
                         {primaryAction.action === 'COMPLETE' ? <PackageCheck /> : <Truck />}
-                        {processingOrderId === order.id ? '处理中…' : primaryAction.label}
+                        {processingOrderId === order.id || processingOrderId === 'batch-confirm'
+                          ? '处理中…'
+                          : batchConfirmMode && primaryAction.action === 'CONFIRM'
+                            ? `确认选中 ${selectedOrderIds.size} 单`
+                            : primaryAction.label}
                       </Button>
                     )}
                   </div>

@@ -15,12 +15,18 @@ describe('order workflow contract', () => {
       'CANCELLED',
     ]);
     expect(ORDER_ACTIONS).toEqual([
-      'CASHIER_CONFIRM',
       'CONFIRM',
+      'CASHIER_CONFIRM',
       'START_FULFILLMENT',
       'COMPLETE',
       'CANCEL',
     ]);
+  });
+
+  it('confirms the order before the cashier confirmation step', () => {
+    expect(ORDER_ACTIONS.indexOf('CONFIRM')).toBeLessThan(
+      ORDER_ACTIONS.indexOf('CASHIER_CONFIRM'),
+    );
   });
 
   it('uses the same cashier label in every client and export consumer', () => {

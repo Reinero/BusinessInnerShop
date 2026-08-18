@@ -33,6 +33,8 @@ import {
   type AddOrderAttachmentRequest,
   type BaseExportListResponse,
   type BaseExportView,
+  type BatchConfirmFailure,
+  type BatchConfirmOrdersResponse,
   type CommitSupplyImportRequest,
   type InventoryBatchOverviewItem,
   type InventoryOverviewItem,
@@ -872,23 +874,48 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     const action: OrderAction = this.toOrderAction(actionInput);
     const idempotencyKey: string = this.validateIdempotencyKey(idempotencyKeyInput);
     if (action === 'CONFIRM') {
-      const normalizedActorName: string = String(actorName ?? '').trim();
-      if (normalizedActorName) {
-        await this.db.insert(adminProfiles).values({
-          userId: actorId,
-          name: normalizedActorName,
-        }).onConflictDoUpdate({
-          target: adminProfiles.userId,
-          set: {
-            name: normalizedActorName,
-            updatedAt: new Date(),
-          },
+      await this.persistAdminProfile(actorId, actorName);
+    }
+    await this.insertActionCommand(orderId, action, actorId, true, idempotencyKey);
+    if (action === 'COMPLETE' || action === 'CANCEL') {
+      await this.syncInventoryToBase();
+    }
+    return { order: await this.getOrderView(orderId) };
+  }
+
+  async batchConfirmOperationsOrders(
+    orderIdsInput: string[],
+    actorId: string,
+    actorName: string,
+    idempotencyKeyInput: string,
+  ): Promise<BatchConfirmOrdersResponse> {
+    const rawOrderIds: string[] = Array.isArray(orderIdsInput) ? orderIdsInput : [];
+    const orderIds: string[] = [...new Set(
+      rawOrderIds.map((orderId: string) => String(orderId).trim()).filter(Boolean),
+    )];
+    if (orderIds.length === 0 || orderIds.length > 100) {
+      throw new BadRequestException('每次批量确认需选择 1 至 100 笔订单');
+    }
+    const idempotencyKey: string = this.validateIdempotencyKey(idempotencyKeyInput);
+    await this.persistAdminProfile(actorId, actorName);
+
+    const confirmedOrderIds: string[] = [];
+    const failures: BatchConfirmFailure[] = [];
+    for (const orderId of orderIds) {
+      const orderKey: string = createHash('sha256')
+        .update(`${idempotencyKey}:${orderId}`)
+        .digest('hex');
+      try {
+        await this.insertActionCommand(orderId, 'CONFIRM', actorId, true, orderKey);
+        confirmedOrderIds.push(orderId);
+      } catch (error: unknown) {
+        failures.push({
+          orderId,
+          message: error instanceof Error ? error.message : '订单确认失败',
         });
       }
     }
-    await this.insertActionCommand(orderId, action, actorId, true, idempotencyKey);
-    await this.syncInventoryToBase();
-    return { order: await this.getOrderView(orderId) };
+    return { confirmedOrderIds, failures };
   }
 
   async getInventoryOverview(): Promise<InventoryOverviewResponse> {
@@ -1787,6 +1814,21 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
 
   private orderStatusLabel(status: OrderStatus): string {
     return ORDER_STATUS_LABELS[status];
+  }
+
+  private async persistAdminProfile(actorId: string, actorName: string): Promise<void> {
+    const normalizedActorName: string = String(actorName ?? '').trim();
+    if (!normalizedActorName) return;
+    await this.db.insert(adminProfiles).values({
+      userId: actorId,
+      name: normalizedActorName,
+    }).onConflictDoUpdate({
+      target: adminProfiles.userId,
+      set: {
+        name: normalizedActorName,
+        updatedAt: new Date(),
+      },
+    });
   }
 
   private validateIdempotencyKey(value: string): string {

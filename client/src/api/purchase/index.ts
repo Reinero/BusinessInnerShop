@@ -8,6 +8,8 @@ import type {
   AddOrderAttachmentRequest,
   BaseExportListResponse,
   BaseExportView,
+  BatchConfirmOrdersRequest,
+  BatchConfirmOrdersResponse,
   CatalogResponse,
   CommitSupplyImportRequest,
   InventoryOverviewResponse,
@@ -289,6 +291,14 @@ export const performOperationsAction = async (
   url: `/api/purchase/operations/orders/${orderId}/actions`,
   method: 'POST',
   data: { action, idempotencyKey },
+});
+
+export const batchConfirmOperationsOrders = async (
+  payload: BatchConfirmOrdersRequest,
+): Promise<BatchConfirmOrdersResponse> => request<BatchConfirmOrdersResponse>({
+  url: '/api/purchase/operations/orders/batch-confirm',
+  method: 'POST',
+  data: payload,
 });
 
 export const exportOperationsOrders = async (
