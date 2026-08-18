@@ -4,7 +4,7 @@ import { FileText, MapPin, PackageOpen, Paperclip, Pencil, Phone, RefreshCw, Rot
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 
-import type { OrderStatus, OrderView } from '@shared/api.interface';
+import { ORDER_STATUS_LABELS, type OrderStatus, type OrderView } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
 import { uploadFile } from '@client/src/components/business-ui/api/files/service';
 import {
@@ -28,13 +28,7 @@ type BadgeVariant = 'default' | 'destructive' | 'outline' | 'secondary';
 
 const money = (cents: number): string => `¥${(cents / 100).toFixed(2)}`;
 
-const statusText = (status: OrderStatus): string => {
-  if (status === 'SUBMITTED') return '已提交';
-  if (status === 'CONFIRMED') return '已确认';
-  if (status === 'FULFILLING') return '配货中';
-  if (status === 'COMPLETED') return '已完成';
-  return '已取消';
-};
+const statusText = (status: OrderStatus): string => ORDER_STATUS_LABELS[status];
 
 const statusVariant = (status: OrderStatus): BadgeVariant => {
   if (status === 'COMPLETED') return 'default';
@@ -151,7 +145,11 @@ const MyOrdersPage = () => {
       ) : (
         <div className="space-y-4" data-ai-section-type="card-list">
           {orders.map((order: OrderView) => {
-            const canCancel: boolean = order.status === 'SUBMITTED' || order.status === 'CONFIRMED';
+            const canCancel: boolean = [
+              'SUBMITTED',
+              'CASHIER_CONFIRMED',
+              'CONFIRMED',
+            ].includes(order.status);
             const canEditShipping: boolean = canCancel;
             return (
               <Card key={order.id} className="brand-page-card overflow-hidden rounded-2xl">

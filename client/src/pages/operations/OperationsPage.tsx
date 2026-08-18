@@ -29,17 +29,18 @@ import {
 import { toast } from 'sonner';
 import { useCurrentUserProfile } from '@lark-apaas/client-toolkit/hooks/useCurrentUserProfile';
 
-import type {
-  InventoryBatchOverviewItem,
-  InventoryOverviewResponse,
-  BaseExportView,
-  OperationsAdminView,
-  OperationsOrderExportFormat,
-  PurchaseActivityView,
-  OrderAttachmentView,
-  OrderAction,
-  OrderStatus,
-  OrderView,
+import {
+  ORDER_STATUS_LABELS,
+  type InventoryBatchOverviewItem,
+  type InventoryOverviewResponse,
+  type BaseExportView,
+  type OperationsAdminView,
+  type OperationsOrderExportFormat,
+  type PurchaseActivityView,
+  type OrderAttachmentView,
+  type OrderAction,
+  type OrderStatus,
+  type OrderView,
 } from '@shared/api.interface';
 import { purchase } from '@client/src/api';
 import { listUsersByIds } from '@client/src/components/business-ui/api/users/service';
@@ -81,15 +82,9 @@ const fileSizeText = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-type OrderFilter = 'ALL' | 'ACTIVE' | 'UNCONFIRMED' | 'CONFIRMED';
+type OrderFilter = 'ALL' | 'ACTIVE' | 'UNCONFIRMED' | 'CASHIER_CONFIRMED' | 'CONFIRMED';
 
-const statusText = (status: OrderStatus): string => {
-  if (status === 'SUBMITTED') return '待确认';
-  if (status === 'CONFIRMED') return '待配货';
-  if (status === 'FULFILLING') return '配货中';
-  if (status === 'COMPLETED') return '已完成';
-  return '已取消';
-};
+const statusText = (status: OrderStatus): string => ORDER_STATUS_LABELS[status];
 
 interface NextAction {
   action: OrderAction;
@@ -97,7 +92,8 @@ interface NextAction {
 }
 
 const nextAction = (status: OrderStatus): NextAction | null => {
-  if (status === 'SUBMITTED') return { action: 'CONFIRM', label: '确认订单' };
+  if (status === 'SUBMITTED') return { action: 'CASHIER_CONFIRM', label: '出纳确认' };
+  if (status === 'CASHIER_CONFIRMED') return { action: 'CONFIRM', label: '确认订单' };
   if (status === 'CONFIRMED') return { action: 'START_FULFILLMENT', label: '开始配货' };
   if (status === 'FULFILLING') return { action: 'COMPLETE', label: '完成履约' };
   return null;
@@ -254,6 +250,7 @@ const OperationsPage = () => {
   const filteredOrders = useMemo(() => orders.filter((order: OrderView) => {
     if (orderFilter === 'ACTIVE') return order.status !== 'CANCELLED';
     if (orderFilter === 'UNCONFIRMED') return order.status === 'SUBMITTED';
+    if (orderFilter === 'CASHIER_CONFIRMED') return order.status === 'CASHIER_CONFIRMED';
     if (orderFilter === 'CONFIRMED') {
       return ['CONFIRMED', 'FULFILLING', 'COMPLETED'].includes(order.status);
     }
@@ -264,6 +261,7 @@ const OperationsPage = () => {
     { label: '全部', value: 'ALL', count: orders.length },
     { label: '只看未取消', value: 'ACTIVE', count: orders.filter((order) => order.status !== 'CANCELLED').length },
     { label: '未确认', value: 'UNCONFIRMED', count: orders.filter((order) => order.status === 'SUBMITTED').length },
+    { label: '出纳确认', value: 'CASHIER_CONFIRMED', count: orders.filter((order) => order.status === 'CASHIER_CONFIRMED').length },
     { label: '已确认', value: 'CONFIRMED', count: orders.filter((order) => ['CONFIRMED', 'FULFILLING', 'COMPLETED'].includes(order.status)).length },
   ];
 
@@ -602,7 +600,7 @@ const OperationsPage = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="brand-display text-2xl font-semibold text-primary">订单履约</h2>
-            <p className="mt-1 text-sm text-muted-foreground">当前显示 {filteredOrders.length} / {orders.length} 笔 · 确认 → 配货 → 完成。</p>
+            <p className="mt-1 text-sm text-muted-foreground">当前显示 {filteredOrders.length} / {orders.length} 笔 · 出纳确认 → 订单确认 → 配货 → 完成。</p>
           </div>
           <Button type="button" variant="outline" aria-expanded={ordersExpanded} onClick={() => setOrdersExpanded((value) => !value)}>
             {ordersExpanded ? '收起' : '展开'}<ChevronDown className={`transition-transform ${ordersExpanded ? 'rotate-180' : ''}`} />
@@ -715,7 +713,7 @@ const OperationsPage = () => {
                       <Button
                         type="button"
                         disabled={processingOrderId === order.id
-                          || (primaryAction.action === 'CONFIRM' && !order.shippingInfo)}
+                          || (primaryAction.action === 'CASHIER_CONFIRM' && !order.shippingInfo)}
                         onClick={() => void performAction(order.id, primaryAction.action)}
                       >
                         {primaryAction.action === 'COMPLETE' ? <PackageCheck /> : <Truck />}

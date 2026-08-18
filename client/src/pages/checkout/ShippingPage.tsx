@@ -210,7 +210,11 @@ const ShippingPage = () => {
     Math.ceil((new Date(order.shippingInfoExpiresAt).getTime() - now) / 1000),
   );
   const isAwaitingShipping: boolean = order.status === 'SUBMITTED' && !order.shippingInfo;
-  const canEdit: boolean = (order.status === 'SUBMITTED' || order.status === 'CONFIRMED')
+  const canEdit: boolean = (
+    order.status === 'SUBMITTED'
+    || order.status === 'CASHIER_CONFIRMED'
+    || order.status === 'CONFIRMED'
+  )
     && (!isAwaitingShipping || remainingSeconds > 0);
   const hasPaymentEvidence: boolean = order.attachments.length > 0 || Boolean(paymentFile);
   const countdown: string = `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;

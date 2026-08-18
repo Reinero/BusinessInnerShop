@@ -1,5 +1,6 @@
 export const ORDER_STATUSES = [
   'SUBMITTED',
+  'CASHIER_CONFIRMED',
   'CONFIRMED',
   'FULFILLING',
   'COMPLETED',
@@ -7,6 +8,7 @@ export const ORDER_STATUSES = [
 ] as const;
 
 export const ORDER_ACTIONS = [
+  'CASHIER_CONFIRM',
   'CONFIRM',
   'START_FULFILLMENT',
   'COMPLETE',
@@ -15,6 +17,15 @@ export const ORDER_ACTIONS = [
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export type OrderAction = (typeof ORDER_ACTIONS)[number];
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
+  SUBMITTED: '待确认',
+  CASHIER_CONFIRMED: '出纳确认',
+  CONFIRMED: '待配货',
+  FULFILLING: '配货中',
+  COMPLETED: '已完成',
+  CANCELLED: '已取消',
+};
 
 export const OPERATIONS_ORDER_EXPORT_FORMATS = ['STANDARD', 'LOGISTICS'] as const;
 export type OperationsOrderExportFormat = (typeof OPERATIONS_ORDER_EXPORT_FORMATS)[number];

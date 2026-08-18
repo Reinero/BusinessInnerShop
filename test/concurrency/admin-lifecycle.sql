@@ -45,8 +45,11 @@ BEGIN
   BEGIN
     INSERT INTO order_action_commands(
       order_id, action, actor_id, is_admin, idempotency_key
-    ) VALUES (v_order_id, 'CONFIRM', 'acceptance-admin', true, v_key || '_confirm_blocked');
-    RAISE EXCEPTION 'TEST_FAILED: confirm must require shipping information';
+    ) VALUES (
+      v_order_id, 'CASHIER_CONFIRM', 'acceptance-cashier', true,
+      v_key || '_cashier_confirm_blocked'
+    );
+    RAISE EXCEPTION 'TEST_FAILED: cashier confirm must require shipping information';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM NOT LIKE '%SHIPPING_INFO_REQUIRED%' THEN
       RAISE;
@@ -63,6 +66,11 @@ BEGIN
       shipping_info_completed_at = CURRENT_TIMESTAMP
   WHERE id = v_order_id;
 
+  INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
+  VALUES (
+    v_order_id, 'CASHIER_CONFIRM', 'acceptance-cashier', true,
+    v_key || '_cashier_confirm'
+  );
   INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)
   VALUES (v_order_id, 'CONFIRM', 'acceptance-admin', true, v_key || '_confirm');
   INSERT INTO order_action_commands(order_id, action, actor_id, is_admin, idempotency_key)

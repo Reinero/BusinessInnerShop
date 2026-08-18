@@ -25,6 +25,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lte, max, min, ne, sql, sum
 import {
   ORDER_ACTIONS,
   OPERATIONS_ORDER_EXPORT_FORMATS,
+  ORDER_STATUS_LABELS,
   ORDER_STATUSES,
   type CartItemInput,
   type CatalogResponse,
@@ -634,7 +635,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
       .where(and(
         eq(orders.id, orderId),
         eq(orders.buyerId, buyerId),
-        inArray(orders.status, ['SUBMITTED', 'CONFIRMED']),
+        inArray(orders.status, ['SUBMITTED', 'CASHIER_CONFIRMED', 'CONFIRMED']),
         sql`EXISTS (SELECT 1 FROM ${orderAttachments} WHERE ${orderAttachments.orderId} = ${orders.id})`,
         sql`(${orders.shippingInfoCompletedAt} IS NOT NULL OR ${orders.createdAt} + (${SHIPPING_INFO_TIMEOUT_MINUTES} * INTERVAL '1 minute') > CURRENT_TIMESTAMP)`,
       ))
@@ -1785,11 +1786,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   private orderStatusLabel(status: OrderStatus): string {
-    if (status === 'SUBMITTED') return '待确认';
-    if (status === 'CONFIRMED') return '待配货';
-    if (status === 'FULFILLING') return '配货中';
-    if (status === 'COMPLETED') return '已完成';
-    return '已取消';
+    return ORDER_STATUS_LABELS[status];
   }
 
   private validateIdempotencyKey(value: string): string {
@@ -1805,6 +1802,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     if (value === ORDER_ACTIONS[1]) return ORDER_ACTIONS[1];
     if (value === ORDER_ACTIONS[2]) return ORDER_ACTIONS[2];
     if (value === ORDER_ACTIONS[3]) return ORDER_ACTIONS[3];
+    if (value === ORDER_ACTIONS[4]) return ORDER_ACTIONS[4];
     throw new BadRequestException('不支持的订单操作');
   }
 
@@ -1814,6 +1812,7 @@ export class PurchaseService implements OnModuleInit, OnModuleDestroy {
     if (value === ORDER_STATUSES[2]) return ORDER_STATUSES[2];
     if (value === ORDER_STATUSES[3]) return ORDER_STATUSES[3];
     if (value === ORDER_STATUSES[4]) return ORDER_STATUSES[4];
+    if (value === ORDER_STATUSES[5]) return ORDER_STATUSES[5];
     throw new ConflictException(`未知订单状态：${value}`);
   }
 
